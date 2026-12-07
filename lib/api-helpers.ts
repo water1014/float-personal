@@ -66,7 +66,7 @@ export function buildRequestHeaders(config: ApiConfig, baseUrl: string, sessionI
         headers["X-Title"] = "AI Virtual Phone";
     }
 
-    if (config.provider === "OpenCode Go" && sessionId) {
+    if (config.provider === "OpenCode Go") {
         headers["x-opencode-session"] = sessionId || config.id;
     }
 
