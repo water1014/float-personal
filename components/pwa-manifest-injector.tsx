@@ -54,7 +54,11 @@ export function PWAManifestInjector() {
       window.removeEventListener("pageshow", syncRuntimeDisplayMode);
       window.removeEventListener(PWA_DISPLAY_MODE_CHANGED_EVENT, handleSettingsChanged);
       displayModeQueries.forEach(query => query.removeEventListener("change", syncRuntimeDisplayMode));
-      delete root.dataset.pwaDisplayMode;
+      // Keep the native APK marker across React effect cleanup/remounts. The
+      // Android shell owns this attribute; only browser/PWA instances may clear it.
+      if (!("AndroidShell" in window)) {
+        delete root.dataset.pwaDisplayMode;
+      }
     };
   }, []);
 
