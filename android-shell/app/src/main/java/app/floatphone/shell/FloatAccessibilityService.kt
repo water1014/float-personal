@@ -7,7 +7,6 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.provider.Settings
-import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -29,9 +28,7 @@ class FloatAccessibilityService : AccessibilityService() {
                 context.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return false
-            val splitter = TextUtils.SimpleStringSplitter(':')
-            splitter.setString(enabled)
-            return splitter.any { it.equals(expected, ignoreCase = true) }
+            return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
         }
     }
 
