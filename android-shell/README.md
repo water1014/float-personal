@@ -136,7 +136,7 @@ android-shell/
 - `gradle -p android-shell -PfloatLocalUi=true assembleDebug`：把这些资源打进 APK，通过 AndroidX WebViewAssetLoader 的本地 HTTPS-style origin 启动 `index.html`。
 - 本地模式不要求 `SHELL_SITE_URL`，也不会加载 Float 网站首页；原来的 hosted 模式仍然保留。
 
-**当前阶段是 UI 本地化验证，不是完整功能迁移完成。** Next.js API 路由在本地静态构建中被隔离，因此登录、在线 AI 代理、生图代理、推送、OAuth、在线大厅等依赖站点 API 的能力还需要独立的 API 传输和身份认证方案。不要把此原型当作功能完整的正式版。IndexedDB 也会因应用 origin 改变而成为新的本地存储空间，正式迁移前必须实现备份/导入，不能假定网页旧数据会自动出现。
+**当前阶段是 UI 本地化验证，不是完整功能迁移完成。** 本地 APK 构建会启用项目已有的 self-hosted local-user 模式，因此启动界面不会请求线上 `/api/auth/me`，也不会要求网站账号登录；本地用户标识为 `local_user`。但 Next.js API 路由在本地静态构建中被隔离，因此在线 AI 代理、生图代理、推送、OAuth、在线大厅等依赖站点 API 的能力仍未接回，部分需要服务端的操作会暂时不可用。不要把此原型当作功能完整的正式版。IndexedDB 也会因应用 origin 改变而成为新的本地存储空间，正式迁移前必须实现备份/导入，不能假定网页旧数据会自动出现。
 
 GitHub Actions 会产出 `float-local-ui-debug` 测试 artifact。它用于验证 APK 能否不访问 Float 网站就启动原版界面；下一阶段再逐项接回在线能力和数据迁移。
 
