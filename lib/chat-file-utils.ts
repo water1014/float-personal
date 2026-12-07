@@ -14,17 +14,54 @@ export type ChatFileText = {
     truncated: boolean;
 };
 
+function xmlText(xml: string): string {
+    if (typeof DOMParser === "undefined") return xml.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    return Array.from(doc.getElementsByTagName("*"))
+        .filter(node => node.localName === "t" || node.localName === "v")
+        .map(node => node.textContent || "")
+        .filter(Boolean)
+        .join(" ");
+}
+
+async function extractOfficeText(file: File, extension: string): Promise<string> {
+    const JSZip = (await import("jszip")).default;
+    const zip = await JSZip.loadAsync(file);
+    const targets = Object.keys(zip.files).filter(name => {
+        if (extension === "docx") return name === "word/document.xml";
+        if (extension === "pptx") return /^ppt\/slides\/slide\d+\.xml$/.test(name);
+        if (extension === "xlsx") return name === "xl/sharedStrings.xml" || /^xl\/worksheets\/sheet\d+\.xml$/.test(name);
+        return false;
+    }).sort();
+    const parts: string[] = [];
+    for (const name of targets) {
+        const xml = await zip.files[name].async("text");
+        const text = xmlText(xml);
+        if (text) parts.push(text);
+    }
+    return parts.join("\n");
+}
+
 /** Extract text locally for prompt context. Binary files remain attached and downloadable. */
 export async function extractChatFileText(file: File): Promise<ChatFileText> {
     const extension = file.name.split(".").pop()?.toLowerCase() || "";
     const isHtml = extension === "html" || extension === "htm";
-    const looksTextual = TEXT_EXTENSIONS.has(extension)
-        || file.type.startsWith("text/")
-        || /json|xml|javascript|typescript|yaml|csv/.test(file.type);
-    if (!looksTextual || file.size > MAX_PROMPT_FILE_BYTES) {
-        return { text: "", isHtml, truncated: false };
+    if (file.size > MAX_PROMPT_FILE_BYTES) return { text: "", isHtml, truncated: false };
+
+    let raw = "";
+    if (["docx", "pptx", "xlsx"].includes(extension)) {
+        try {
+            raw = await extractOfficeText(file, extension);
+        } catch {
+            return { text: "", isHtml, truncated: false };
+        }
+    } else {
+        const looksTextual = TEXT_EXTENSIONS.has(extension)
+            || file.type.startsWith("text/")
+            || /json|xml|javascript|typescript|yaml|csv/.test(file.type);
+        if (!looksTextual) return { text: "", isHtml, truncated: false };
+        raw = await file.text();
     }
-    const raw = await file.text();
     const text = raw.slice(0, MAX_PROMPT_TEXT_CHARS);
     return { text, isHtml, truncated: raw.length > text.length };
 }
