@@ -17,6 +17,10 @@ function countHits(text: string, words: string[]): number {
   return words.reduce((count, word) => count + (text.includes(word) ? 1 : 0), 0);
 }
 
+export function hasOpenLoopSignal(content: string): boolean {
+  return /(还没解决|尚未解决|等待回复|等你回复|答应过|约定|下次再|以后再|未完成|还没决定|待处理|还欠|还没有说完)/.test(content);
+}
+
 export function analyzeMemoryEmotion(content: string): MemoryEmotion {
   const text = content.toLowerCase();
   const positive = countHits(text, POSITIVE);
