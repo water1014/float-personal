@@ -1884,9 +1884,16 @@ export async function buildChatPromptMessages(
     const isOfflineMode = options?.appTags?.includes("offline") === true;
     const effectiveAppTags = mergeAppTags(options?.appTags, promptProfile?.appTags, resolvedAppId);
     const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode;
-    const enabledTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
-    const toolsEnabled = enabledTools.length > 0
-        && (options?.forceEnableTools === true || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
+    const configuredTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
+    const presetEnablesTools = options?.forceEnableTools === true
+        || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags);
+    const sendFileTool = configuredTools.find(tool =>
+        tool.source === "internal" && tool.sourceId === SEND_FILE_CAPABILITY_ID
+    );
+    const enabledTools = presetEnablesTools
+        ? configuredTools
+        : sendFileTool ? [sendFileTool] : [];
+    const toolsEnabled = enabledTools.length > 0;
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: historyForPrompt,
