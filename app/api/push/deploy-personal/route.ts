@@ -99,7 +99,7 @@ async function assertDedicatedProject(params: {
   return { ok: true };
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   let payload: DeployRequest;
   try {
     payload = await request.json() as DeployRequest;
@@ -235,4 +235,30 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ ok: false, error: "暂时无法连接 Supabase 管理接口。" }, { status: 502 });
   }
+}
+
+
+// The standalone APK is served from appassets.androidplatform.net rather than this site's origin.
+// Allow only that exact origin; browser deployments remain same-origin as before.
+function apkCorsHeaders(request: Request): Headers {
+  const headers = new Headers();
+  const origin = request.headers.get("origin") || "";
+  if (origin === "https://appassets.androidplatform.net") {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    headers.set("Access-Control-Allow-Headers", "Content-Type");
+    headers.set("Access-Control-Max-Age", "600");
+    headers.set("Vary", "Origin");
+  }
+  return headers;
+}
+
+export async function OPTIONS(request: Request): Promise<NextResponse> {
+  return new NextResponse(null, { status: 204, headers: apkCorsHeaders(request) });
+}
+
+export async function POST(request: Request): Promise<NextResponse> {
+  const response = await handlePost(request);
+  apkCorsHeaders(request).forEach((value, key) => response.headers.set(key, value));
+  return response;
 }
