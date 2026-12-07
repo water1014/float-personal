@@ -12,6 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.DocumentsContract
@@ -157,8 +159,10 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
-                if (BuildConfig.LOCAL_UI) {
-                    assetLoader.shouldInterceptRequest(request.url)?.let { return it }
+                if (BuildConfig.LOCAL_UI && request.url.host.equals("appassets.androidplatform.net", ignoreCase = true)) {
+                    val response = assetLoader.shouldInterceptRequest(request.url)
+                    if (response != null) return response
+                    Log.e("FloatLocalAssets", "ASSET_NOT_FOUND ${request.method} ${request.url}")
                 }
                 return super.shouldInterceptRequest(view, request)
             }
@@ -171,6 +175,24 @@ class MainActivity : AppCompatActivity() {
                     return runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)); true }.getOrDefault(true)
                 }
                 return runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)); true }.getOrDefault(true)
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: android.webkit.WebResourceError,
+            ) {
+                super.onReceivedError(view, request, error)
+                if (BuildConfig.LOCAL_UI) Log.e("FloatLocalAssets", "LOAD_ERROR ${request.url} code=${error.errorCode} ${error.description}")
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: android.webkit.WebResourceResponse,
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                if (BuildConfig.LOCAL_UI) Log.e("FloatLocalAssets", "HTTP_ERROR ${request.url} status=${errorResponse.statusCode}")
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -208,6 +230,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                if (BuildConfig.LOCAL_UI) {
+                    Log.e("FloatWebConsole", "${message.messageLevel()} ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
+                }
+                return true
+            }
+
             override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
                 val supported = request.resources.filter { webResourcePermissions(it).isNotEmpty() }
                 if (supported.isEmpty()) { request.deny(); return }
