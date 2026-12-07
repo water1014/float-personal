@@ -104,14 +104,46 @@ function buildImageUrl(baseUrl: string, mode: "generations" | "edits"): string {
   return `${normalizeBaseUrl(trimmed)}/images/${mode}`;
 }
 
-function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string } | null {
-  const match = /^data:([^;]+);base64,([\s\S]+)$/.exec(dataUrl);
-  if (!match) return null;
-  const mimeType = match[1] || "image/png";
-  const buffer = Buffer.from(match[2], "base64");
-  return { blob: new Blob([buffer], { type: mimeType }), mimeType };
+const MAX_REFERENCE_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_REQUEST_BYTES = 32 * 1024 * 1024;
+
+async function readBoundedRequestBody(request: Request, maxBytes: number): Promise<string> {
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new RangeError("请求内容超过大小限制");
+  }
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new RangeError("请求内容超过大小限制");
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
 
+function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string } | null {
+  if (dataUrl.length > 28 * 1024 * 1024) return null;
+  const match = /^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+  if (!match) return null;
+  const mimeType = match[1];
+  const base64 = match[2];
+  if (base64.length % 4 !== 0) return null;
+  const buffer = Buffer.from(base64, "base64");
+  if (!buffer.byteLength || buffer.byteLength > MAX_REFERENCE_IMAGE_BYTES) return null;
+  return { blob: new Blob([buffer], { type: mimeType }), mimeType };
+}
 function cleanBase64(value: string): { b64: string; mimeType?: string } {
   const match = /^data:([^;]+);base64,([\s\S]+)$/.exec(value.trim());
   if (match) return { mimeType: match[1], b64: match[2] };
@@ -316,6 +348,10 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
       await assertPublicHttpsHost(parsedBaseUrl.hostname);
     } catch {
       return { status: 400, body: { error: "代理地址不能指向本机、内网或非公开 IP" } };
+    }
+
+    if (input.referenceImageDataUrl && input.novelaiProtocol !== "openai-compatible") {
+      return { status: 400, body: { error: "参考图编辑请切换到 OpenAI 兼容协议；NAI 原生协议当前仅支持文生图" } };
     }
 
     if (input.novelaiProtocol === "openai-compatible") {
@@ -533,8 +569,15 @@ const IMAGE_STREAM_RESULT_MARKER = "@@RESULT@@";
 export async function POST(req: NextRequest) {
   let input: ImageGenerationRequest;
   try {
-    input = await req.json() as ImageGenerationRequest;
-  } catch {
+    const raw = await readBoundedRequestBody(req, MAX_IMAGE_REQUEST_BYTES);
+    input = JSON.parse(raw) as ImageGenerationRequest;
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return NextResponse.json({ error: "请求体格式无效" }, { status: 400 });
+    }
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return NextResponse.json({ error: error.message }, { status: 413 });
+    }
     return NextResponse.json({ error: "请求体不是有效 JSON" }, { status: 400 });
   }
 
