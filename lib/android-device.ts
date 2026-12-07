@@ -44,7 +44,7 @@ export const isFloatAndroidShell = (): boolean =>
   typeof window !== "undefined" && typeof window.AndroidShell?.getVersion === "function";
 
 export const isPhoneControlEnabled = (): boolean =>
-  Boolean(window.AndroidShell?.isAccessibilityEnabled?.());
+  typeof window !== "undefined" && Boolean(window.AndroidShell?.isAccessibilityEnabled?.());
 
 export const openPhoneControlSettings = (): boolean => {
   const bridge = window.AndroidShell;
