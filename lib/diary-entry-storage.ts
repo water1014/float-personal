@@ -260,14 +260,16 @@ export function loadDiaryEntryTimerSettings(): DiaryEntryTimerSettings {
     const raw = kvGet(TIMER_KEY);
     if (!raw) return DEFAULT_DIARY_ENTRY_TIMER_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<DiaryEntryTimerSettings>;
-    const lastRunAtByCharacter = parsed.lastRunAtByCharacter && typeof parsed.lastRunAtByCharacter === "object"
-      ? Object.fromEntries(Object.entries(parsed.lastRunAtByCharacter).map(([key, value]) => [key, String(value)]))
+    const normalizeRecord = (value: unknown) => value && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, String(item)]))
       : {};
     return {
       enabled: Boolean(parsed.enabled),
       intervalHours: Math.max(1, Math.min(720, Number(parsed.intervalHours) || 24)),
       characterIds: Array.isArray(parsed.characterIds) ? parsed.characterIds.map(String).filter(Boolean) : [],
-      lastRunAtByCharacter,
+      lastRunAtByCharacter: normalizeRecord(parsed.lastRunAtByCharacter),
+      retryAfterByCharacter: normalizeRecord(parsed.retryAfterByCharacter),
+      lastErrorByCharacter: normalizeRecord(parsed.lastErrorByCharacter),
     };
   } catch {
     return DEFAULT_DIARY_ENTRY_TIMER_SETTINGS;
@@ -281,5 +283,7 @@ export function saveDiaryEntryTimerSettings(settings: DiaryEntryTimerSettings): 
     intervalHours: Math.max(1, Math.min(720, Number(settings.intervalHours) || 24)),
     characterIds: settings.characterIds,
     lastRunAtByCharacter: settings.lastRunAtByCharacter,
+    retryAfterByCharacter: settings.retryAfterByCharacter ?? {},
+    lastErrorByCharacter: settings.lastErrorByCharacter ?? {},
   }));
 }
