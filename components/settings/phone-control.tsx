@@ -1,10 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Accessibility, Activity, ArrowLeft, Bell, FileText, Folder, FolderPlus, Home, List, RefreshCw, Settings2, ShieldCheck, Smartphone } from "lucide-react";
+import { Accessibility, Activity, ArrowLeft, BatteryCharging, Bell, Clock, FileText, Folder, FolderPlus, Home, List, RefreshCw, Settings2, ShieldCheck, Smartphone } from "lucide-react";
 import {
   isFloatAndroidShell,
   isPhoneControlEnabled,
+  getPhoneBatteryInfo,
+  hasPhoneUsageAccess,
+  openPhoneUsageAccessSettings,
+  type FloatBatteryInfo,
   openPhoneControlSettings,
   readPhoneScreen,
   performPhoneAction,
@@ -24,6 +28,8 @@ export function PhoneControlSettings() {
   const inShell = isFloatAndroidShell();
   const [enabled, setEnabled] = useState(() => isPhoneControlEnabled());
   const [snapshot, setSnapshot] = useState<FloatScreenSnapshot | null>(null);
+  const [batteryInfo, setBatteryInfo] = useState<FloatBatteryInfo>({ available: false });
+  const [usageAccess, setUsageAccess] = useState(false);
   const [busy, setBusy] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [folderId, setFolderId] = useState("");
@@ -37,6 +43,8 @@ export function PhoneControlSettings() {
   const refreshStatus = useCallback(() => {
     const next = isPhoneControlEnabled();
     setEnabled(next);
+    setBatteryInfo(getPhoneBatteryInfo());
+    setUsageAccess(hasPhoneUsageAccess());
     if (!next) setSnapshot(null);
     return next;
   }, []);
@@ -74,7 +82,7 @@ export function PhoneControlSettings() {
 
   useEffect(() => {
     if (!inShell) return;
-    const onResume = () => { setFolderStack([]); refreshFolder(); };
+    const onResume = () => { setFolderStack([]); refreshFolder(); refreshStatus(); };
     window.addEventListener("focus", onResume);
     document.addEventListener("visibilitychange", onResume);
     refreshFolder();
@@ -82,7 +90,7 @@ export function PhoneControlSettings() {
       window.removeEventListener("focus", onResume);
       document.removeEventListener("visibilitychange", onResume);
     };
-  }, [inShell, refreshFolder]);
+  }, [inShell, refreshFolder, refreshStatus]);
 
   const openFolder = (item: FloatPhoneFile) => {
     if (!item.isDirectory) return;
@@ -197,6 +205,32 @@ export function PhoneControlSettings() {
         <button type="button" className="ui-btn ui-btn-outline mt-2 w-full" onClick={refreshStatus}>
           <RefreshCw size={15} /> 刷新连接状态
         </button>
+      </div>
+
+      <div className="rounded-2xl border p-4" style={{ borderColor: "var(--c-border)", background: "var(--c-card)" }}>
+        <div className="flex items-center gap-3">
+          <BatteryCharging size={20} className="opacity-65" />
+          <div className="min-w-0 flex-1">
+            <h3 className="font-semibold">设备状态</h3>
+            <p className="mt-1 text-xs opacity-65">
+              {batteryInfo.available ? `电量 ${batteryInfo.percent ?? "--"}% · ${batteryInfo.charging ? "正在充电" : "未充电"}` : "电池信息暂不可用"}
+            </p>
+          </div>
+          <button type="button" className="ui-btn ui-btn-outline" onClick={refreshStatus}>刷新</button>
+        </div>
+        {batteryInfo.available ? <p className="mt-2 text-xs opacity-55">电池温度 {batteryInfo.temperatureC ?? "--"}°C · 电压 {batteryInfo.voltageMv ?? "--"} mV</p> : null}
+        <div className="mt-4 flex items-center gap-3">
+          <Clock size={19} className="opacity-65" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">应用使用时间</p>
+            <p className="mt-1 text-xs opacity-60">{usageAccess ? "已允许读取各应用前台使用时长" : "需要单独开启 Android 使用情况访问权限"}</p>
+          </div>
+          <span className="text-xs opacity-60">{usageAccess ? "已授权" : "未授权"}</span>
+        </div>
+        <button type="button" className="ui-btn ui-btn-outline mt-3 w-full" onClick={() => openPhoneUsageAccessSettings()}>
+          <Settings2 size={15} /> {usageAccess ? "管理使用情况权限" : "授权应用使用时间"}
+        </button>
+        <p className="mt-2 text-xs leading-5 opacity-50">应用使用时间只统计前台时长。读取截图时还会逐次弹出确认，不会后台持续截屏。</p>
       </div>
 
       <div className="rounded-2xl border p-4" style={{ borderColor: "var(--c-border)", background: "var(--c-card)" }}>
