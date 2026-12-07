@@ -84,3 +84,34 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: `OpenCode Go 转发失败：${detail.slice(0, 400)}` }, { status: 502 });
     }
 }
+
+export async function GET(request: Request) {
+    try {
+        const incoming = new URL(request.url);
+        const token = request.headers.get("authorization") || "";
+        if (!token.startsWith("Bearer ") || token.length > 2055) {
+            return NextResponse.json({ error: "缺少 OpenCode Go API Key" }, { status: 401 });
+        }
+        const target = new URL("https://opencode.ai/inference/go/v1/models");
+        const upstream = await fetch(target, {
+            method: "GET",
+            headers: {
+                Authorization: token,
+                "User-Agent": "Float-AI-Virtual-Phone/1.0",
+            },
+            signal: request.signal,
+            cache: "no-store",
+        });
+        const contentType = upstream.headers.get("content-type");
+        return new Response(upstream.body, {
+            status: upstream.status,
+            headers: {
+                ...(contentType ? { "Content-Type": contentType } : {}),
+                "Cache-Control": "no-store",
+            },
+        });
+    } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        return NextResponse.json({ error: `OpenCode Go 模型列表获取失败：${detail.slice(0, 400)}` }, { status: 502 });
+    }
+}
