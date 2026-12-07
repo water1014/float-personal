@@ -5,6 +5,9 @@ import { useEffect } from "react";
 export function PWARegistrar() {
   useEffect(() => {
     if (process.env.NODE_ENV !== "production") return;
+    // AndroidShell owns the installed app lifecycle and serves immutable APK assets.
+    // A site PWA service worker must not cache or intercept the local app origin.
+    if ("AndroidShell" in window) return;
     if (!("serviceWorker" in navigator)) return;
 
     let cancelled = false;
