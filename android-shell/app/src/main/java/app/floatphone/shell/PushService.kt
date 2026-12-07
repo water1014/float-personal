@@ -121,7 +121,7 @@ class PushService : Service() {
     private fun deviceCredentials(): DeviceCredentials {
         val prefs = getSharedPreferences("float_shell_push", MODE_PRIVATE)
         val alias = "float_shell_push_device_v1"
-        val deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString()
+        var deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString()
         fun key(): SecretKey {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             val existing = store.getKey(alias, null) as? SecretKey
@@ -148,11 +148,16 @@ class PushService : Service() {
             String(cipher.doFinal(encrypted), Charsets.UTF_8)
         }.getOrNull()
 
-        val existingToken = prefs.getString("token_blob", null)?.let(::decrypt)
+        val savedBlob = prefs.getString("token_blob", null)
+        val existingToken = savedBlob?.let(::decrypt)
         if (!existingToken.isNullOrBlank()) {
             prefs.edit().putString("device_id", deviceId).apply()
             return DeviceCredentials(deviceId, existingToken)
         }
+        // If Android Keystore data was invalidated (for example after restoring app
+        // preferences onto a different device), rotate the UUID rather than trying
+        // to overwrite credentials belonging to the previous installation.
+        if (!savedBlob.isNullOrBlank()) deviceId = UUID.randomUUID().toString()
 
         val random = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val token = Base64.encodeToString(random, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
