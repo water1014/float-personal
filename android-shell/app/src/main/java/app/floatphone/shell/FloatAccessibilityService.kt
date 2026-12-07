@@ -4,6 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.graphics.Path
+import android.graphics.Bitmap
+import android.os.Build
+import android.util.Base64
+import android.view.Display
+import java.io.ByteArrayOutputStream
 import android.graphics.Rect
 import android.os.Build
 import android.provider.Settings
@@ -88,6 +93,52 @@ class FloatAccessibilityService : AccessibilityService() {
             child.recycle()
             if (count[0] >= 300) break
         }
+    }
+
+    /**
+     * Capture one user-requested screen frame. This is never run in the background.
+     * The caller must obtain explicit confirmation before invoking this method.
+     */
+    fun captureScreenOnce(onResult: (String?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onResult(null)
+            return
+        }
+        takeScreenshot(
+            Display.DEFAULT_DISPLAY,
+            mainExecutor,
+            object : AccessibilityService.TakeScreenshotCallback() {
+                override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                    try {
+                        val hardwareBitmap = Bitmap.wrapHardwareBuffer(
+                            screenshot.hardwareBuffer,
+                            screenshot.colorSpace
+                        ) ?: run {
+                            onResult(null)
+                            return
+                        }
+                        val bitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                        hardwareBitmap.recycle()
+                        val output = ByteArrayOutputStream()
+                        val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, 72, output)
+                        bitmap.recycle()
+                        if (!ok) {
+                            onResult(null)
+                            return
+                        }
+                        onResult(Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
+                    } catch (_: Exception) {
+                        onResult(null)
+                    } finally {
+                        runCatching { screenshot.hardwareBuffer.close() }
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    onResult(null)
+                }
+            }
+        )
     }
 
     fun tap(x: Int, y: Int): Boolean {
