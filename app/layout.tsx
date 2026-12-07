@@ -22,6 +22,8 @@ export const metadata: Metadata = {
   description: "float",
 };
 
+const isAndroidLocalUi = process.env.NEXT_PUBLIC_FLOAT_ANDROID_LOCAL_UI === "1";
+
 export default function RootLayout({
   children
 }: Readonly<{
@@ -30,7 +32,7 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <head>
-        <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
+        {!isAndroidLocalUi ? <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" /> : null}
         <meta name="theme-color" content="#f8f7f2" />
         <link rel="apple-touch-icon" href="/icon-192.png" />
         <link rel="icon" href="/icon-192.png" type="image/png" />
@@ -40,8 +42,8 @@ export default function RootLayout({
         <meta name="mobile-web-app-capable" content="yes" />
       </head>
       <body>
-        <PWAManifestInjector />
-        <PWARegistrar />
+        {!isAndroidLocalUi ? <PWAManifestInjector /> : null}
+        {!isAndroidLocalUi ? <PWARegistrar /> : null}
         <CSSImportEnhancer />
         <ChatPluginBootstrap />
         <ChatReasoningVisibilityController />
