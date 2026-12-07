@@ -12,6 +12,15 @@ export function PWAManifestInjector() {
     ));
 
     const syncRuntimeDisplayMode = () => {
+      // Native Android APK owns the system status bar and already lays out the WebView
+      // below it. Keep the standalone layout marker regardless of the PWA cookie;
+      // otherwise this effect can erase the marker injected by MainActivity and bring
+      // back the duplicated 48px virtual status-bar gap.
+      if ("AndroidShell" in window) {
+        root.dataset.pwaDisplayMode = "standalone";
+        return;
+      }
+
       // 只有用户显式选了「显示系统状态栏」才挂运行时标记。iOS 装到桌面的 PWA 永远
       // 报 standalone（不支持 fullscreen），无门控会让所有 iOS 用户静默丢失虚拟状态栏。
       if (readPwaDisplayPreference(document.cookie) === "standalone") {
