@@ -686,6 +686,22 @@ const SEND_FILE_PARAMETER_SCHEMA = JSON.stringify({
     required: ["type"],
 });
 
+const SEND_FILE_SUBTOOLS: InternalToolDefinition[] = [
+    {
+        name: "发送文件",
+        description: "把你生成或修改完成的文件作为真实聊天附件发送给用户；不是代码块，也不是预览链接。",
+        parameterSchema: SEND_FILE_PARAMETER_SCHEMA,
+        usageGuide: [
+            "用户要求制作、生成、修改或交付文件时，必须调用此动作发送附件。",
+            "HTML、CSS、JS、SVG、Markdown、TXT、JSON、CSV 等文本文件使用 content，直接传完整文件内容；不需要服务器或 URL。",
+            "PDF、图片等二进制文件使用 base64。已有线上文件才使用 url。",
+            "HTML 附件会自动支持聊天内预览。预览代码块不等于发送附件，必须实际调用本动作。",
+            "修改用户附件时，先读取原文，再发送完整修改版新附件；不要只回复代码块、教程或让用户手动复制。",
+            "文件名必须带正确扩展名；普通 HTML 使用 type=file、mimeType=text/html。",
+        ].join("\n"),
+    },
+];
+
 const SEND_FILE_USAGE_GUIDE = [
     "以下是你获取指令的返回结果：",
     "服务：发送文件",
@@ -1561,6 +1577,9 @@ export function getInternalCapabilitySubToolDefinition(
     capability: InternalCapabilityConfig,
     name: string,
 ): InternalToolDefinition | null {
+    if (capability.id === SEND_FILE_CAPABILITY_ID) {
+        return SEND_FILE_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
     if (capability.id === PHONE_CONTROL_CAPABILITY_ID) {
         return PHONE_CONTROL_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -1588,6 +1607,7 @@ export function getInternalCapabilitySubToolDefinition(
 export function getInternalCapabilitySubToolDefinitions(
     capability: InternalCapabilityConfig,
 ): InternalToolDefinition[] {
+    if (capability.id === SEND_FILE_CAPABILITY_ID) return SEND_FILE_SUBTOOLS;
     if (capability.id === PHONE_CONTROL_CAPABILITY_ID) return PHONE_CONTROL_SUBTOOLS;
     if (capability.id === NOTE_WALL_CAPABILITY_ID) {
         return NOTE_WALL_SUBTOOLS;
