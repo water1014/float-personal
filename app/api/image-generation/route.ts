@@ -135,7 +135,7 @@ async function readBoundedRequestBody(request: Request, maxBytes: number): Promi
 
 function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string } | null {
   if (dataUrl.length > 28 * 1024 * 1024) return null;
-  const match = /^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
   if (!match) return null;
   const mimeType = match[1];
   const base64 = match[2];
