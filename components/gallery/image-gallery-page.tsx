@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Copy, Image as ImageIcon, Trash2, X } from "lucide-react";
 import { loadMediaBlob, isMediaStoreRef } from "@/lib/media-cache-storage";
+import { generateImageFromConfiguredApi } from "@/lib/image-generation-service";
 import {
   listImageGalleryItems,
   removeImageGalleryItem,
@@ -26,9 +27,16 @@ export function ImageGalleryPage() {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<ImageGalleryItem | null>(null);
   const [promptDraft, setPromptDraft] = useState("");
+  const [regenerating, setRegenerating] = useState(false);
+  const [generationError, setGenerationError] = useState("");
 
   const refresh = () => setItems(listImageGalleryItems());
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    refresh();
+    const onUpdated = () => refresh();
+    window.addEventListener("float-image-gallery-updated", onUpdated);
+    return () => window.removeEventListener("float-image-gallery-updated", onUpdated);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,6 +81,26 @@ export function ImageGalleryPage() {
     refresh();
   };
 
+  const regenerateFromPrompt = async () => {
+    if (!selected || !promptDraft.trim() || regenerating) return;
+    setRegenerating(true);
+    setGenerationError("");
+    try {
+      const result = await generateImageFromConfiguredApi({
+        description: promptDraft.trim(),
+        characterId: selected.characterId,
+      });
+      if (!result) throw new Error("请先在设置中启用并配置生图服务。");
+      const latest = listImageGalleryItems("generated")[0];
+      refresh();
+      if (latest) openItem(latest);
+    } catch (error) {
+      setGenerationError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
   const copyPrompt = async () => {
     if (!promptDraft.trim()) return;
     try {
@@ -99,7 +127,7 @@ export function ImageGalleryPage() {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="flex-1 overflow-y-auto px-4 pb-8">
+      <div className="px-4 pb-8">
         {selected ? (
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3">
@@ -122,8 +150,12 @@ export function ImageGalleryPage() {
               placeholder="这张图片没有保存提示词。"
               className="min-h-36 w-full resize-y rounded-xl border border-[var(--c-input-border)] bg-[var(--c-input)] p-3 ts-12 text-[var(--c-text)]"
             />
-            <div className="flex gap-2">
+            {generationError && <p className="ts-11 text-red-500 whitespace-pre-wrap">{generationError}</p>}
+            <div className="flex flex-wrap gap-2">
               <button type="button" className="ui-btn ui-btn-primary flex-1" onClick={savePrompt}>保存提示词</button>
+              <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={regenerateFromPrompt} disabled={regenerating || !promptDraft.trim()}>
+                {regenerating ? "正在生成…" : "用此提示词重新生成"}
+              </button>
               <button type="button" className="ui-btn ui-btn-outline" onClick={removeSelected}><Trash2 size={16} />移出相册</button>
             </div>
           </div>
