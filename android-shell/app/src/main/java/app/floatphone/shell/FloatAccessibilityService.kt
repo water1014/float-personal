@@ -106,7 +106,7 @@ class FloatAccessibilityService : AccessibilityService() {
         takeScreenshot(
             Display.DEFAULT_DISPLAY,
             mainExecutor,
-            object : AccessibilityService.TakeScreenshotCallback() {
+            object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
                     try {
                         val hardwareBitmap = Bitmap.wrapHardwareBuffer(
