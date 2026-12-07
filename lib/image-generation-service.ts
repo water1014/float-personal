@@ -1,5 +1,6 @@
 import type { ImageGenerationSettings, NovelAiPreset } from "./settings-types";
 import { loadImageGenerationSettings, DEFAULT_NOVELAI_PRESET } from "./settings-storage";
+import { loadCharacters } from "./character-storage";
 import JSZip from "jszip";
 import { getChatImageFromIndexedDB } from "./chat-asset-storage";
 import { storeMediaBlob } from "./media-cache-storage";
@@ -766,6 +767,12 @@ export async function generateImageFromConfiguredApi(params: {
 
     const positiveParts: string[] = [];
     if (activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
+    // 固定外貌从角色档案读取；只在当前请求明确携带 characterId 时注入，避免不同角色串图。
+    const selectedCharacter = params.characterId
+      ? loadCharacters().find(character => character.id === params.characterId)
+      : undefined;
+    const appearancePrompt = selectedCharacter?.appearancePrompt?.trim();
+    if (appearancePrompt) positiveParts.push(appearancePrompt);
     if (description) positiveParts.push(description);
     const fullPrompt = positiveParts.join(", ");
 
