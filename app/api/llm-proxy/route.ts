@@ -87,7 +87,6 @@ export async function POST(request: Request) {
 
 export async function GET(request: Request) {
     try {
-        const incoming = new URL(request.url);
         const token = request.headers.get("authorization") || "";
         if (!token.startsWith("Bearer ") || token.length > 2055) {
             return NextResponse.json({ error: "缺少 OpenCode Go API Key" }, { status: 401 });
