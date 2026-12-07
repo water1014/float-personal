@@ -183,5 +183,6 @@ object PhoneAlarmScheduler {
             if (item.optBoolean("enabled", true)) runCatching { schedule(context, item) }
         }
         save(context, items)
+        prefs(context).edit().putBoolean("exact_permission_last", canScheduleExact(context)).apply()
     }
 }
