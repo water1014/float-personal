@@ -207,10 +207,25 @@ async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: stri
     if (responseType && !responseType.startsWith("image/") && responseType !== "application/octet-stream") {
       throw new Error(`代理返回的不是图片文件（${responseType}）`);
     }
-    const buffer = Buffer.from(await res.arrayBuffer());
-    if (buffer.byteLength > MAX_PROXY_IMAGE_BYTES) {
-      throw new Error("代理返回的图片超过 25 MB 限制");
+    if (!res.body) throw new Error("代理没有返回图片内容");
+    const reader = res.body.getReader();
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_PROXY_IMAGE_BYTES) {
+          await reader.cancel();
+          throw new Error("代理返回的图片超过 25 MB 限制");
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
     }
+    const buffer = Buffer.concat(chunks, totalBytes);
     return {
       b64: buffer.toString("base64"),
       mimeType: responseType.startsWith("image/") ? responseType : "image/png",
