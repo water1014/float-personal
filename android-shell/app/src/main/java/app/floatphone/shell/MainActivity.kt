@@ -67,6 +67,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var assetLoader: WebViewAssetLoader
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var nativeBackCallback: OnBackInvokedCallback? = null
+    // Keep the last successfully rendered local page so a broken static route
+    // can always be escaped with Android back instead of trapping the WebView.
+    private var lastSuccessfulMainFrameUrl: String? = null
+    private var failedMainFrameUrl: String? = null
     private val nativeHttpClient = OkHttpClient.Builder().build()
     private val nativeHttpCalls = ConcurrentHashMap<String, okhttp3.Call>()
 
@@ -178,6 +182,28 @@ class MainActivity : AppCompatActivity() {
                 if (BuildConfig.LOCAL_UI && request.url.host.equals("appassets.androidplatform.net", ignoreCase = true)) {
                     val response = assetLoader.shouldInterceptRequest(request.url)
                     if (response != null) return response
+
+                    // Next.js static export emits App Router pages as
+                    // /route-name.html when trailingSlash is disabled, while
+                    // the app navigates to the clean /route-name URL.
+                    // Resolve extensionless local document routes to that file.
+                    val requestPath = request.url.path.orEmpty()
+                    val lastSegment = requestPath.substringAfterLast('/')
+                    if (
+                        request.method.equals("GET", ignoreCase = true)
+                        && requestPath.isNotBlank()
+                        && requestPath != "/"
+                        && !lastSegment.contains(".")
+                    ) {
+                        val htmlUri = request.url.buildUpon()
+                            .path("${requestPath.trimEnd('/')}.html")
+                            .build()
+                        val htmlResponse = assetLoader.shouldInterceptRequest(htmlUri)
+                        if (htmlResponse != null) {
+                            Log.i("FloatLocalAssets", "ROUTE_RESOLVED ${request.url} -> $htmlUri")
+                            return htmlResponse
+                        }
+                    }
                     Log.e("FloatLocalAssets", "ASSET_NOT_FOUND ${request.method} ${request.url}")
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -199,6 +225,9 @@ class MainActivity : AppCompatActivity() {
                 error: android.webkit.WebResourceError,
             ) {
                 super.onReceivedError(view, request, error)
+                if (request.isForMainFrame && isSiteOrigin(request.url)) {
+                    failedMainFrameUrl = request.url.toString()
+                }
                 if (BuildConfig.LOCAL_UI) Log.e("FloatLocalAssets", "LOAD_ERROR ${request.url} code=${error.errorCode} ${error.description}")
             }
 
@@ -215,6 +244,9 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 val pageUri = runCatching { Uri.parse(url) }.getOrNull() ?: return
                 if (!isSiteOrigin(pageUri)) return
+                if (failedMainFrameUrl != url) {
+                    lastSuccessfulMainFrameUrl = url
+                }
                 view.evaluateJavascript("""
                     (function () {
                       // Install the native viewport adjustment once. Runtime diagnostics are kept in Logcat only.
@@ -356,6 +388,22 @@ class MainActivity : AppCompatActivity() {
             "(function(){try{var e=new CustomEvent('float:android-back',{detail:{handled:false}});window.dispatchEvent(e);return e.detail&&e.detail.handled?'handled':'unhandled';}catch(e){return 'unhandled';}})()"
         ) { result ->
             if (result == "\"handled\"") return@evaluateJavascript
+
+            val currentUrl = webView.url
+            if (!currentUrl.isNullOrBlank() && currentUrl == failedMainFrameUrl) {
+                // A failed route must not become a dead end. Prefer the actual
+                // previous WebView entry; if none exists, restore the last page
+                // that finished loading successfully.
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    val fallback = lastSuccessfulMainFrameUrl ?: LOCAL_START_URL
+                    if (fallback != currentUrl) webView.loadUrl(fallback)
+                    else Toast.makeText(this, "已经在 Float 首页", Toast.LENGTH_SHORT).show()
+                }
+                failedMainFrameUrl = null
+                return@evaluateJavascript
+            }
 
             // Fall back to genuine document navigation only when Float has
             // no in-memory layer to close. Never finish the Activity at root.
