@@ -3,7 +3,7 @@
 // Trigger: every N events (configurable). Short-term events are NOT deleted after summarization.
 
 import type { MemoryEntry } from "./memory-types";
-import { analyzeMemoryEmotion } from "./memory-emotion-engine";
+import { analyzeMemoryEmotion, hasOpenLoopSignal } from "./memory-emotion-engine";
 import { DEFAULT_SUMMARIZATION_PROMPT } from "./memory-types";
 import {
     loadMemoryConfig,
@@ -164,7 +164,7 @@ export async function runSummarizationPipeline(
             timeSpan: `${earliest} ~ ${latest}`,
             sourceSessionIds,
             emotion: analyzeMemoryEmotion(summary),
-            resolved: false,
+            unresolved: hasOpenLoopSignal(summary),
         },
     };
     await saveMemoryEntry(longTermEntry);
