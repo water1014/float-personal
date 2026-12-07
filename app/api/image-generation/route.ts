@@ -269,17 +269,30 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
     }
 
     if (input.novelaiProtocol === "openai-compatible") {
-      const url = buildImageUrl(baseUrl, "generations");
+      const hasReferenceImage = typeof input.referenceImageDataUrl === "string" && input.referenceImageDataUrl.length > 0;
+      const url = buildImageUrl(baseUrl, hasReferenceImage ? "edits" : "generations");
       const compatiblePrompt = input.negativePrompt
         ? `${prompt}\n\nAvoid: ${input.negativePrompt}`
         : prompt;
       const compatibleSize = input.size === "832x1216" ? "1024x1536"
         : input.size === "1216x832" ? "1536x1024"
         : input.size || "1024x1024";
-      const headers = {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      };
+      const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
+      let requestBody: BodyInit;
+      if (hasReferenceImage) {
+        const reference = dataUrlToBlob(input.referenceImageDataUrl!);
+        if (!reference) return { status: 400, body: { error: "参考图格式无效，请重新上传图片" } };
+        const form = new FormData();
+        form.append("model", model);
+        form.append("prompt", compatiblePrompt);
+        form.append("size", compatibleSize);
+        form.append("n", "1");
+        form.append("image", reference.blob, `reference.${reference.mimeType.split("/")[1] || "png"}`);
+        requestBody = form;
+      } else {
+        headers["Content-Type"] = "application/json";
+        requestBody = JSON.stringify({ model, prompt: compatiblePrompt, size: compatibleSize, n: 1 });
+      }
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 120_000);
       let res: Response;
@@ -287,12 +300,7 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
         res = await externalFetch(url, {
           method: "POST",
           headers,
-          body: JSON.stringify({
-            model,
-            prompt: compatiblePrompt,
-            size: compatibleSize,
-            n: 1,
-          }),
+          body: requestBody,
           signal: controller.signal,
         });
       } finally {
