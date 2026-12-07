@@ -23,7 +23,7 @@ def siteUrl = configuredSiteUrl.replaceAll('/+$', '')
 
 android {
     namespace 'app.floatphone.shell'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId "app.floatphone.shell"
