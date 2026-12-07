@@ -22,8 +22,10 @@ export type FloatScreenSnapshot =
   | { available: false; reason: string }
   | { available: true; packageName: string; window: string; nodes: FloatScreenNode[] };
 
-type AndroidShellBridge = {
+export type AndroidShellBridge = {
   getVersion?: () => string;
+  requestOpenCodeHttp?: (requestId: string, method: string, url: string, headersJson: string, body: string) => boolean;
+  cancelNativeHttp?: (requestId: string) => void;
   getBatteryInfo?: () => string;
   hasUsageAccess?: () => boolean;
   requestUsageAccess?: () => boolean;
