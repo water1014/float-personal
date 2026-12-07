@@ -321,7 +321,7 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
 
     const { width, height } = getNovelAiResolution(input.size);
 
-    const url = `${baseUrl.replace(/\\/+$/, "")}/ai/generate-image`;
+    const url = `${baseUrl.replace(/\/+$/, "")}/ai/generate-image`;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
