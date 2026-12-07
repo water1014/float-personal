@@ -6,6 +6,16 @@
 
 import type { LlmRequestPayload } from "./llm-provider-adapter";
 
+/**
+ * The APK UI is served locally, but OpenCode Go needs a server-side relay because
+ * its inference gateway does not expose browser CORS. Keep only this API relay
+ * remote; the Float interface and its assets remain packaged inside the APK.
+ */
+export function getOpenCodeProxyUrl(): string {
+    const configuredOrigin = (process.env.NEXT_PUBLIC_OPENCODE_PROXY_ORIGIN || "").trim().replace(/\\/+$/, "");
+    return `${configuredOrigin}/api/llm-proxy`;
+}
+
 export type FetchLlmPayloadOptions = {
     signal?: AbortSignal;
 };
@@ -16,7 +26,7 @@ export function fetchLlmPayload(
 ): Promise<Response> {
     const bodyText = JSON.stringify(payload.body);
     if (payload.serverProxy) {
-        return fetch("/api/llm-proxy", {
+        return fetch(getOpenCodeProxyUrl(), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
