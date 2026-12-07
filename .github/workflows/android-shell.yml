@@ -23,7 +23,7 @@ jobs:
       SHELL_KEYSTORE_PASSWORD: ${{ secrets.SHELL_KEYSTORE_PASSWORD }}
       SHELL_KEY_ALIAS: ${{ secrets.SHELL_KEY_ALIAS }}
       SHELL_KEY_PASSWORD: ${{ secrets.SHELL_KEY_PASSWORD }}
-      SHELL_SITE_URL: ${{ inputs.site_url || vars.SHELL_SITE_URL || (github.ref_name == 'feature/novelai-proxy-adapters' && 'https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app') || '' }}
+      SHELL_SITE_URL: ${{ inputs.site_url || vars.SHELL_SITE_URL || ((github.ref_name == 'feature/novelai-proxy-adapters' || github.head_ref == 'feature/novelai-proxy-adapters') && 'https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app') || '' }}
     steps:
       - uses: actions/checkout@v4
 
