@@ -29,6 +29,8 @@ export function PhoneControlSettings() {
   const [folderStack, setFolderStack] = useState<string[]>([]);
   const [files, setFiles] = useState<FloatPhoneFile[]>([]);
   const [fileError, setFileError] = useState("");
+  const [newItemName, setNewItemName] = useState("");
+  const [newItemContent, setNewItemContent] = useState("");
   const [filePreview, setFilePreview] = useState<{ name: string; text: string } | null>(null);
 
   const refreshStatus = useCallback(() => {
@@ -99,29 +101,26 @@ export function PhoneControlSettings() {
   };
 
   const makeFolder = () => {
-    if (!folderId) return;
-    const name = window.prompt("新文件夹名称");
-    if (!name?.trim()) return;
-    if (!createPhoneFolder(folderId, name.trim())) {
+    if (!folderId || !newItemName.trim()) return;
+    if (!createPhoneFolder(folderId, newItemName.trim())) {
       setFileError("创建文件夹失败");
       return;
     }
+    setNewItemName("");
     refreshFolder(folderId);
   };
 
   const makeTextFile = () => {
-    if (!folderId) return;
-    const name = window.prompt("文件名", "Float-note.txt");
-    if (!name?.trim()) return;
-    const body = window.prompt("文件内容");
-    if (body === null) return;
-    const bytes = new TextEncoder().encode(body);
+    if (!folderId || !newItemName.trim()) return;
+    const bytes = new TextEncoder().encode(newItemContent);
     let binary = "";
     bytes.forEach(byte => { binary += String.fromCharCode(byte); });
-    if (!writePhoneFile(folderId, name.trim(), "text/plain", btoa(binary))) {
+    if (!writePhoneFile(folderId, newItemName.trim(), "text/plain", btoa(binary))) {
       setFileError("写入文件失败，可能超过 20 MB 或文件夹不允许写入");
       return;
     }
+    setNewItemName("");
+    setNewItemContent("");
     refreshFolder(folderId);
   };
 
@@ -258,12 +257,18 @@ export function PhoneControlSettings() {
               <button type="button" className="ui-btn ui-btn-outline" onClick={goFolderBack} disabled={!folderStack.length && folderId === getPhoneFolder()?.id}>
                 <ArrowLeft size={14} /> 上一级
               </button>
-              <button type="button" className="ui-btn ui-btn-outline" onClick={makeFolder}>
-                <FolderPlus size={14} /> 新建文件夹
-              </button>
-              <button type="button" className="ui-btn ui-btn-outline" onClick={makeTextFile}>
-                <FileText size={14} /> 新建文本
-              </button>
+              <div className="mt-2 flex w-full flex-col gap-2">
+                <input className="ui-input w-full" value={newItemName} onChange={event => setNewItemName(event.target.value)} placeholder="新文件夹名称 / 文本文件名" />
+                <textarea className="ui-input w-full" rows={3} value={newItemContent} onChange={event => setNewItemContent(event.target.value)} placeholder="文本文件内容（创建文件夹时可留空）" />
+                <div className="flex gap-2">
+                  <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={makeFolder} disabled={!newItemName.trim()}>
+                    <FolderPlus size={14} /> 新建文件夹
+                  </button>
+                  <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={makeTextFile} disabled={!newItemName.trim()}>
+                    <FileText size={14} /> 写入文本
+                  </button>
+                </div>
+              </div>
             </div>
             <div className="mt-3 flex flex-col gap-1">
               {files.map(item => (
