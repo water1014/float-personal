@@ -4,22 +4,7 @@
  * The API key and custom headers are sent directly from the device to opencode.ai.
  * Browser builds return null and keep using the existing server-proxy fallback.
  */
-type NativeHttpBridge = {
-  requestOpenCodeHttp?: (
-    requestId: string,
-    method: string,
-    url: string,
-    headersJson: string,
-    body: string,
-  ) => boolean;
-  cancelNativeHttp?: (requestId: string) => void;
-};
-
-declare global {
-  interface Window {
-    AndroidShell?: NativeHttpBridge;
-  }
-}
+import type { AndroidShellBridge } from "./android-device";
 
 type NativeHttpEvent = {
   requestId: string;
