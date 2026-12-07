@@ -9,7 +9,7 @@ on:
         type: string
   pull_request:
     branches: [main]
-    paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
+    paths: ["android-shell/**", "app/**", "components/**", "lib/**", "styles/**", "public/**", "scripts/build-android-local-ui.mjs", "next.config.mjs", "package.json", "package-lock.json", ".github/workflows/android-shell.yml"]
   push:
     branches: [main, feature/novelai-proxy-adapters]
     paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
@@ -80,3 +80,39 @@ jobs:
         with:
           name: float-shell-release-signed
           path: android-shell/app/build/outputs/apk/release/*.apk
+
+  build-local-ui:
+    name: Build standalone local-UI APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Export original Float UI into Android assets
+        run: npm run build:android-local-ui
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Build APK with packaged local UI
+        run: gradle -p android-shell -PfloatLocalUi=true assembleDebug
+
+      - name: Upload standalone local-UI APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: float-local-ui-debug
+          path: android-shell/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
