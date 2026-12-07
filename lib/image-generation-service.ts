@@ -836,6 +836,14 @@ export async function generateImageFromConfiguredApi(params: {
   throwIfAborted(params.signal);
   const mediaRef = await storeMediaBlob(blob, mimeType, "image");
   throwIfAborted(params.signal);
+  addImageGalleryItem({
+    mediaRef,
+    source: "generated",
+    characterId: params.characterId,
+    characterName: params.characterId ? loadCharacters().find(character => character.id === params.characterId)?.name : undefined,
+    prompt,
+    fileName: generatedImageFilename(description, mimeType),
+  });
   return {
     mediaRef,
     dataUrl: `data:${mimeType};base64,${data.b64}`,
