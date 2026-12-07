@@ -111,7 +111,6 @@ class PushService : Service() {
 
     private data class PushConfig(val supabaseUrl: String, val anonKey: String, val userId: String)
 
-    private data class PushConfig(val supabaseUrl: String, val anonKey: String, val userId: String)
     private data class DeviceCredentials(val id: String, val token: String)
 
     /**
