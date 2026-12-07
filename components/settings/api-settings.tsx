@@ -11,6 +11,7 @@ import { Toggle, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 import { determineBaseUrl, simpleLLMCall } from "@/lib/api-helpers";
 import { getOpenCodeProxyUrl } from "@/lib/llm-http";
+import { nativeOpenCodeFetch } from "@/lib/native-opencode-http";
 
 const DEFAULT_CONFIGS: ApiConfig[] = [
     {
@@ -138,7 +139,10 @@ export function ApiSettings() {
             const headers: Record<string, string> = { "Content-Type": "application/json" };
             if (!isGoogleNative) headers["Authorization"] = `Bearer ${config.apiKey}`;
 
-            const response = await fetch(url, { method: "GET", headers });
+            const nativeResponse = isOpenCodeGo
+                ? nativeOpenCodeFetch("https://opencode.ai/inference/go/v1/models", { method: "GET", headers })
+                : null;
+            const response = await (nativeResponse ?? fetch(url, { method: "GET", headers }));
 
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
