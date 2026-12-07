@@ -27,6 +27,7 @@ export type InternalToolDefinition = {
 };
 
 const PHONE_SCREEN_PARAMETER_SCHEMA = JSON.stringify({ type: "object", properties: {} });
+const PHONE_USAGE_PARAMETER_SCHEMA = JSON.stringify({ type: "object", properties: { days: { type: "integer", minimum: 1, maximum: 30, description: "统计最近几天，1 到 30，默认 1" } } });
 const PHONE_FOLDER_LIST_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
@@ -44,6 +45,16 @@ const PHONE_CONTROL_USAGE_GUIDE = [
     "你可以在用户明确要求时读取 TA 的真实 Android 手机信息。所有读取都只发生在 Float Android Shell 中，并且需要用户事先开启系统无障碍权限或选择授权文件夹。",
     "",
     "安全边界：读取动作可在用户主动启用后执行；所有点击、滑动、输入、系统操作和启动应用都必须逐次经用户确认后才执行。不要声称已执行尚未获批的动作。不要尝试读取未授权文件夹。",
+    "",
+    "动作：读取手机电量",
+    "说明：读取当前电量百分比、是否充电、电池温度和电压，不需要额外权限。",
+    "示例：[执行动作:读取手机电量({})]",
+    "动作：读取手机应用使用时间",
+    "说明：读取最近 1 到 30 天各应用处于前台的累计时长。首次使用需要用户在 Android 的“使用情况访问权限”设置中手动允许 Float。只返回应用包名、前台时长和最近使用时间。",
+    "示例：[执行动作:读取手机应用使用时间({\"days\":1})]",
+    "动作：截取手机当前屏幕",
+    "说明：发起一次当前屏幕截图。Android 会弹出原生确认框，每次都必须由用户明确点击允许；截图可能包含隐私内容，不得后台或定时截取。",
+    "示例：[执行动作:截取手机当前屏幕({})]",
     "",
     "动作：读取手机当前屏幕",
     "说明：读取当前前台窗口可访问的文字和控件信息，不是截图；密码字段会被跳过。",
@@ -1596,6 +1607,9 @@ export function findEnabledInternalSubToolDefinition(
 }
 
 const PHONE_CONTROL_SUBTOOLS: InternalToolDefinition[] = [
+    { name: "读取手机电量", description: "读取设备当前电量、充电状态、温度和电压。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "读取手机应用使用时间", description: "读取最近 1 到 30 天各应用的前台使用时长，需要用户手动授予 Android 使用情况访问权限。", parameterSchema: PHONE_USAGE_PARAMETER_SCHEMA },
+    { name: "截取手机当前屏幕", description: "请求截取当前屏幕。每次都会弹出 Android 原生确认，用户允许后才会把单张截图交给角色。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
     {
         name: "读取手机当前屏幕",
         description: "读取当前 Android 前台窗口可访问的文字与控件，不读取密码字段。",
