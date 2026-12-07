@@ -91,6 +91,10 @@ import {
     getPhoneInstalledApps,
     getPhoneNetworkInfo,
     getPhoneSoundState,
+    listPhoneSchedules,
+    addPhoneSchedule,
+    changePhoneSchedule,
+    deletePhoneSchedule,
     getPhoneAppUsageStats,
     hasPhoneUsageAccess,
     openPhoneUsageAccessSettings,
@@ -1124,6 +1128,10 @@ function isPhoneControlToolName(name: string): boolean {
         || name === "列出已安装应用"
         || name === "读取手机网络"
         || name === "读取手机声音状态"
+        || name === "读取系统日历日程"
+        || name === "添加系统日历日程"
+        || name === "修改系统日历日程"
+        || name === "删除系统日历日程"
         || name === "读取手机电量"
         || name === "读取手机应用使用时间"
         || name === "截取手机当前屏幕"
@@ -1150,6 +1158,38 @@ async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionCo
     }
 
     try {
+
+        if (call.name === "读取系统日历日程") {
+            const startMs = typeof call.args.startMs === "number" ? call.args.startMs : 0;
+            const endMs = typeof call.args.endMs === "number" ? call.args.endMs : 0;
+            const result = listPhoneSchedules(startMs, endMs);
+            if (!result.ok) {
+                const permissionHint = result.error === "calendar_permission_required"
+                    ? "已请求系统日历权限，请在 Android 弹窗中允许后重新询问。"
+                    : String(result.error || "读取系统日历失败");
+                return { name: call.name, success: false, error: permissionHint, userNotice: "需要系统日历权限" };
+            }
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2).slice(0, 16000), userNotice: "已读取系统日历" };
+        }
+
+        if (call.name === "添加系统日历日程" || call.name === "修改系统日历日程" || call.name === "删除系统日历日程") {
+            const validation = validatePhoneActionArgs(call.name, call.args);
+            if (validation) return { name: call.name, success: false, error: validation };
+            const request: PhoneActionRequest = {
+                capabilityId: PHONE_CONTROL_CAPABILITY_ID,
+                actionName: call.name,
+                args: { ...call.args, expectedPackageName: "__system_calendar__" },
+            };
+            return {
+                name: call.name,
+                success: true,
+                data: `日历操作已提交确认：${describePhoneAction(request)}。尚未写入系统日历。`,
+                pendingApproval: true,
+                pendingPhoneAction: request,
+                userNotice: "系统日历操作等待你确认",
+            };
+        }
+
         if (call.name === "读取手机设备信息") {
             const info = getPhoneDeviceInfo();
             if (!info.ok) return { name: call.name, success: false, error: String(info.error || "读取设备信息失败") };
@@ -1323,6 +1363,23 @@ async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionCo
 
 function validatePhoneActionArgs(name: string, args: Record<string, unknown>): string | null {
     const numberArg = (key: string) => typeof args[key] === "number" && Number.isFinite(args[key]) ? Number(args[key]) : null;
+
+    if (name === "添加系统日历日程") {
+        const title = typeof args.title === "string" ? args.title.trim() : "";
+        const start = numberArg("startMs"), end = numberArg("endMs");
+        if (!title || title.length > 200 || start === null || end === null || start <= 0 || end <= start) return "日程标题或时间无效。";
+        return null;
+    }
+    if (name === "修改系统日历日程") {
+        const id = numberArg("eventId"), title = typeof args.title === "string" ? args.title.trim() : "";
+        const start = numberArg("startMs"), end = numberArg("endMs");
+        if (id === null || id <= 0 || !title || title.length > 200 || start === null || end === null || start <= 0 || end <= start) return "日程 ID、标题或时间无效。";
+        return null;
+    }
+    if (name === "删除系统日历日程") {
+        const id = numberArg("eventId");
+        return id !== null && id > 0 ? null : "日程 ID 无效。";
+    }
     if (name === "点击手机控件") {
         const x = numberArg("x"), y = numberArg("y");
         if (x === null || y === null || x < 0 || y < 0 || x > 10000 || y > 10000) return "点击坐标无效，请先读取当前屏幕并使用可见控件的坐标。";
@@ -1353,6 +1410,13 @@ function validatePhoneActionArgs(name: string, args: Record<string, unknown>): s
 function describePhoneAction(request: PhoneActionRequest): string {
     const args = request.args;
     switch (request.actionName) {
+        case "添加系统日历日程":
+            return `添加日程“${String(args.title)}”，时间 ${new Date(Number(args.startMs)).toLocaleString()} 至 ${new Date(Number(args.endMs)).toLocaleString()}`;
+        case "修改系统日历日程":
+            return `修改系统日历事件 #${String(args.eventId)} 为“${String(args.title)}”`;
+        case "删除系统日历日程":
+            return `删除系统日历事件 #${String(args.eventId)}`;
+
         case "点击手机控件":
             return `点击“${String(args.target || "指定位置")}”（坐标 ${args.x}, ${args.y}）`;
         case "滑动手机屏幕":
@@ -1373,12 +1437,42 @@ export function approvePhoneActionRequest(request: PhoneActionRequest): ToolResu
     if (!capability?.enabled || capability.mode === "off") {
         return { name: request.actionName, success: false, error: "手机控制能力已关闭，操作未执行。" };
     }
-    if (!isFloatAndroidShell() || !isPhoneControlEnabled()) {
+    if (!isFloatAndroidShell()) {
+        return { name: request.actionName, success: false, error: "Float Android Shell 不可用，操作未执行。" };
+    }
+    const calendarAction = request.actionName === "添加系统日历日程"
+        || request.actionName === "修改系统日历日程"
+        || request.actionName === "删除系统日历日程";
+    if (!calendarAction && !isPhoneControlEnabled()) {
         return { name: request.actionName, success: false, error: "Float Android Shell 或无障碍服务不可用，操作未执行。" };
     }
     const validation = validatePhoneActionArgs(request.actionName, request.args);
     if (validation) return { name: request.actionName, success: false, error: validation };
     const args = request.args;
+
+    if (calendarAction) {
+        const args = request.args;
+        let result: Record<string, unknown>;
+        if (request.actionName === "添加系统日历日程") {
+            result = addPhoneSchedule(
+                String(args.title), String(args.description || ""),
+                Number(args.startMs), Number(args.endMs), String(args.location || ""),
+            );
+        } else if (request.actionName === "修改系统日历日程") {
+            result = changePhoneSchedule(
+                Number(args.eventId), String(args.title), String(args.description || ""),
+                Number(args.startMs), Number(args.endMs), String(args.location || ""),
+            );
+        } else {
+            result = deletePhoneSchedule(Number(args.eventId));
+        }
+        const ok = result.ok === true;
+        return {
+            name: request.actionName,
+            success: ok,
+            ...(ok ? { data: JSON.stringify(result), userNotice: "系统日历已更新" } : { error: String(result.error || "系统日历操作失败") }),
+        };
+    }
     const currentScreen = readPhoneScreen();
     if (!currentScreen.available) {
         return { name: request.actionName, success: false, error: "无法重新确认当前屏幕，操作已取消。" };
