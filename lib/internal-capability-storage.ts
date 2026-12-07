@@ -1218,7 +1218,7 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
         name: "手机本体读取",
         description: "在用户明确要求时读取用户真实 Android 手机当前屏幕，以及用户通过系统文件选择器明确授权的文件夹和文件。当前只提供读取能力。",
         enabled: false,
-        mode: "confirm",
+        mode: "auto",
         createdAt: 0,
         updatedAt: 0,
     },
