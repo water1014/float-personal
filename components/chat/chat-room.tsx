@@ -688,6 +688,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onSendFile: (file: File) => void;
     onStopGeneration: () => void;
     onTriggerAIResponse: () => void;
+    onRegenerate: () => void;
+    canRegenerate: boolean;
 	onSendSticker: (name: string, url?: string) => void;
 }>(function ChatTextInputBar({
     characterName,
@@ -720,6 +722,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onSendFile,
     onStopGeneration,
     onTriggerAIResponse,
+    onRegenerate,
+    canRegenerate,
     onSendSticker,
 }, ref) {
     const [inputText, setInputText] = useState("");
@@ -931,6 +935,24 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
                     )}
                 </button>
+                {!isGenerating && (
+                    <button
+                        type="button"
+                        className="ui-bare-btn text-[var(--c-text)] chat-input-regenerate-button"
+                        onClick={onRegenerate}
+                        disabled={!canRegenerate || inputLocked}
+                        aria-label="重新生成上一条回复"
+                        title="重新生成上一条回复"
+                        style={!canRegenerate || inputLocked ? { opacity: 0.35 } : undefined}
+                    >
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M20 7v5h-5" />
+                            <path d="M20 12a8 8 0 0 0-14.2-5L4 9" />
+                            <path d="M4 17v-5h5" />
+                            <path d="M4 12a8 8 0 0 0 14.2 5L20 15" />
+                        </svg>
+                    </button>
+                )}
                 {!isGenerating && (
                     <button
                         className="ui-bare-btn text-[var(--c-text)]"
@@ -6409,6 +6431,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onSendFile={handleSendChatFile}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={triggerAIResponse}
+                canRegenerate={messages.some(message => message.role === "assistant")}
+                onRegenerate={() => {
+                    const lastAssistantMessage = [...messages].reverse().find(message => message.role === "assistant");
+                    if (lastAssistantMessage) void handleRetry(lastAssistantMessage.id);
+                }}
                 onSendSticker={(name, url) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url }); }}
             />
             ))}
