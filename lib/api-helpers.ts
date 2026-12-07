@@ -67,7 +67,7 @@ export function buildRequestHeaders(config: ApiConfig, baseUrl: string, sessionI
     }
 
     if (config.provider === "OpenCode Go" && sessionId) {
-        headers["x-opencode-session"] = sessionId;
+        headers["x-opencode-session"] = sessionId || config.id;
     }
 
     return headers;
