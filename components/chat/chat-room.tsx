@@ -3599,7 +3599,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const senderId = message.senderCharacterId || (message.role === "assistant" ? session.contactId : undefined);
             const sender = senderId ? loadCharacters().find(item => item.id === senderId) : undefined;
             addImageGalleryItem({
-                mediaRef: message.mediaUrl,
+                mediaRef: message.mediaData?.imageGenerationMediaRef || message.mediaUrl,
                 source,
                 characterId: sender?.id,
                 characterName: sender?.name || message.senderName || undefined,
