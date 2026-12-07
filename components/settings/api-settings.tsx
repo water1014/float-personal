@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { Toggle, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 import { determineBaseUrl, simpleLLMCall } from "@/lib/api-helpers";
+import { getOpenCodeProxyUrl } from "@/lib/llm-http";
 
 const DEFAULT_CONFIGS: ApiConfig[] = [
     {
@@ -130,7 +131,7 @@ export function ApiSettings() {
             const modelsUrl = /\/models$/i.test(modelsBase) ? modelsBase : `${modelsBase}/models`;
             const isOpenCodeGo = config.provider === "OpenCode Go";
             const url = isOpenCodeGo
-                ? "/api/llm-proxy"
+                ? getOpenCodeProxyUrl()
                 : isGoogleNative
                     ? `${modelsUrl}?key=${encodeURIComponent(config.apiKey)}`
                     : modelsUrl;
