@@ -808,7 +808,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isMusicControlToolName(call.name)) return executeMusicControlTool(call, context);
     if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);
     if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
-    if (isPhoneControlToolName(call.name)) return executePhoneControlTool(call);
+    if (isPhoneControlToolName(call.name)) return executePhoneControlTool(call, context);
     if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
     if (call.name === "发送文件") return executeSendFileTool(call);
     if (call.name === "角色电脑") return executeAgentComputerTool(call, context);
@@ -1121,7 +1121,10 @@ function isPhoneControlToolName(name: string): boolean {
         || name === "启动手机应用";
 }
 
-function executePhoneControlTool(call: ToolCall): ToolResult {
+function executePhoneControlTool(call: ToolCall, context?: ToolExecutionContext): ToolResult {
+    if (!isSupportedChatToolContext(context)) {
+        return { name: call.name, success: false, error: "手机控制工具仅可在用户与角色的聊天中使用。" };
+    }
     const capability = getInternalCapability(PHONE_CONTROL_CAPABILITY_ID);
     if (!capability || !capability.enabled || capability.mode === "off") {
         return { name: call.name, success: false, error: "手机本体读取能力未启用（请在工具箱的内置能力中主动开启）" };
