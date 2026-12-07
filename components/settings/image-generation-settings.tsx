@@ -373,7 +373,9 @@ export function ImageGenerationSettings() {
                     <Select
                         value={settings.requestMode}
                         onChange={(event) => updateSettings({
-                            requestMode: event.target.value as ImageGenerationSettingsType["requestMode"],
+                            requestMode: settings.provider === "novelai" && naiSettings.protocol === "openai-compatible"
+                                ? "server"
+                                : event.target.value as ImageGenerationSettingsType["requestMode"],
                         })}
                     >
                         <option value="server">服务端转发（推荐，可避免跨域报错）</option>
