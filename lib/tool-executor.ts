@@ -86,6 +86,11 @@ import {
     typeIntoPhone,
     performPhoneAction,
     openPhoneApp,
+    getPhoneBatteryInfo,
+    getPhoneAppUsageStats,
+    hasPhoneUsageAccess,
+    openPhoneUsageAccessSettings,
+    capturePhoneScreen,
     type PhoneGlobalAction,
 } from "./android-device";
 import {
@@ -1111,7 +1116,10 @@ function stringArrayArg(args: Record<string, unknown>, key: string): string[] | 
 }
 
 function isPhoneControlToolName(name: string): boolean {
-    return name === "读取手机当前屏幕"
+    return name === "读取手机电量"
+        || name === "读取手机应用使用时间"
+        || name === "截取手机当前屏幕"
+        || name === "读取手机当前屏幕"
         || name === "列出手机授权文件夹"
         || name === "读取手机文件"
         || name === "点击手机控件"
@@ -1121,7 +1129,7 @@ function isPhoneControlToolName(name: string): boolean {
         || name === "启动手机应用";
 }
 
-function executePhoneControlTool(call: ToolCall, context?: ToolExecutionContext): ToolResult {
+async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
     if (!isSupportedChatToolContext(context)) {
         return { name: call.name, success: false, error: "手机控制工具仅可在用户与角色的聊天中使用。" };
     }
@@ -1134,6 +1142,53 @@ function executePhoneControlTool(call: ToolCall, context?: ToolExecutionContext)
     }
 
     try {
+        if (call.name === "读取手机电量") {
+            const battery = getPhoneBatteryInfo();
+            if (!battery.available) return { name: call.name, success: false, error: "暂时无法读取电池信息。" };
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify(battery, null, 2),
+                userNotice: "已读取手机电量",
+            };
+        }
+
+        if (call.name === "读取手机应用使用时间") {
+            if (!hasPhoneUsageAccess()) {
+                openPhoneUsageAccessSettings();
+                return {
+                    name: call.name,
+                    success: false,
+                    error: "尚未授予使用情况访问权限。已打开 Android 设置，请找到 Float 并允许“使用情况访问权限”，返回聊天后再问我一次。",
+                    userNotice: "需要你授权应用使用时间读取",
+                };
+            }
+            const days = typeof call.args.days === "number" ? call.args.days : 1;
+            const usage = getPhoneAppUsageStats(days);
+            if (!usage.ok) return { name: call.name, success: false, error: usage.error || "读取应用使用时间失败。" };
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify(usage, null, 2).slice(0, 12000),
+                userNotice: "已读取手机应用使用时间",
+            };
+        }
+
+        if (call.name === "截取手机当前屏幕") {
+            if (!isPhoneControlEnabled()) {
+                return { name: call.name, success: false, error: "Android 无障碍服务尚未授权。请先在手机本体连接设置中开启，然后重试。" };
+            }
+            const imageBase64 = await capturePhoneScreen();
+            const stored = await storeMediaBase64(imageBase64, "image/jpeg");
+            return {
+                name: call.name,
+                success: true,
+                data: "已按你的确认截取当前屏幕，并将单张截图作为图片附件提供给角色。",
+                mediaAttachments: [{ type: "image", url: stored.ref }],
+                userNotice: "已截取当前屏幕",
+            };
+        }
+
         if (call.name === "读取手机当前屏幕") {
             if (!isPhoneControlEnabled()) {
                 return { name: call.name, success: false, error: "Android 无障碍服务尚未授权。请先在手机本体连接设置中开启，然后重试。" };
