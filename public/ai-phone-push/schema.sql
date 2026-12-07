@@ -383,3 +383,15 @@ select cron.unschedule(jobid)
 select cron.schedule('ai-phone-personal-push-cron-cleanup', '0 3 * * *', $CRON$
   delete from cron.job_run_details where end_time < now() - interval '3 days';
 $CRON$);
+
+
+-- Android shell devices use per-install credentials, never the shared local_user account.
+create table if not exists public.push_shell_devices (
+  device_id text primary key,
+  token_hash text not null,
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+alter table public.push_shell_devices enable row level security;
+revoke all on table public.push_shell_devices from public, anon, authenticated;
+grant select, insert, update, delete on table public.push_shell_devices to service_role;
