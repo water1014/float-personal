@@ -6431,10 +6431,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onSendFile={handleSendChatFile}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={triggerAIResponse}
-                canRegenerate={messages.some(message => message.role === "assistant")}
+                canRegenerate={messages.length > 0 && messages[messages.length - 1].role === "assistant"}
                 onRegenerate={() => {
-                    const lastAssistantMessage = [...messages].reverse().find(message => message.role === "assistant");
-                    if (lastAssistantMessage) void handleRetry(lastAssistantMessage.id);
+                    const lastMessage = messages[messages.length - 1];
+                    if (lastMessage?.role === "assistant") void handleRetry(lastMessage.id);
                 }}
                 onSendSticker={(name, url) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url }); }}
             />
