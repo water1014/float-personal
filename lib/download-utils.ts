@@ -1,3 +1,11 @@
+declare global {
+    interface Window {
+        AndroidShell?: {
+            saveFile: (base64Data: string, filename: string, mimeType: string) => boolean;
+        };
+    }
+}
+
 export type DownloadFileOptions = {
     disableNativeShare?: boolean;
     nativeShareOnly?: boolean;
@@ -15,6 +23,27 @@ export function isIOSBrowser(): boolean {
 }
 
 export async function downloadFile(blob: Blob, filename: string, options: DownloadFileOptions = {}): Promise<void> {
+    // Float Android 壳提供原生保存桥，直接写入公共「下载/Float」目录。
+    // 不依赖 WebView 对 blob: URL 的 DownloadListener 支持。
+    if (typeof window !== "undefined" && typeof window.AndroidShell?.saveFile === "function") {
+        if (blob.size <= 0 || blob.size > 40 * 1024 * 1024) {
+            throw new Error("Android 文件保存仅支持 40 MB 以内的非空文件。");
+        }
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let binary = "";
+        const chunkSize = 0x8000;
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+            binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
+        }
+        const saved = window.AndroidShell.saveFile(
+            btoa(binary),
+            filename,
+            blob.type || "application/octet-stream",
+        );
+        if (!saved) throw new Error("文件保存失败，请检查手机剩余空间后重试。");
+        return;
+    }
+
     const url = URL.createObjectURL(blob);
     const anchorDownload = () => {
         const a = document.createElement("a");
