@@ -303,6 +303,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getSelectedFolderId(): String {
+            val tree = selectedTreeUri() ?: return ""
+            return runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrDefault("")
+        }
+
+        @JavascriptInterface
         fun getSelectedFolderName(): String {
             val tree = selectedTreeUri() ?: return ""
             return runCatching {
