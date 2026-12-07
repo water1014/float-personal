@@ -147,7 +147,7 @@ export function PhoneControlSettings() {
       const binary = atob(base64);
       const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
       const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-      if (item.mimeType.startsWith("text/") || /\\.(txt|md|json|csv|xml|html|css|js|log)$/i.test(item.name)) {
+      if (item.mimeType.startsWith("text/") || /\.(txt|md|json|csv|xml|html|css|js|log)$/i.test(item.name)) {
         setFilePreview({ id: item.id, name: item.name, text });
       } else {
         setFileError("文件已读取到 Float，但当前预览器只显示文本文件");
