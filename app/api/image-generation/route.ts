@@ -20,6 +20,7 @@ type ImageGenerationRequest = {
   provider?: "openai" | "novelai";
   apiKey?: string;
   baseUrl?: string;
+  novelaiProtocol?: "native" | "openai-compatible";
   model?: string;
   prompt?: string;
   size?: string;
@@ -206,9 +207,70 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
       return { status: 400, body: { error: "不支持的 NovelAI 调度器" } };
     }
 
+    const baseUrl = input.baseUrl?.trim() || "https://image.novelai.net";
+    let parsedBaseUrl: URL;
+    try {
+      parsedBaseUrl = new URL(baseUrl);
+    } catch {
+      return { status: 400, body: { error: "NovelAI API Base URL 格式无效" } };
+    }
+    if (parsedBaseUrl.protocol !== "https:" || parsedBaseUrl.username || parsedBaseUrl.password
+      || /^(localhost|127\\.|10\\.|192\\.168\\.|169\\.254\\.)/i.test(parsedBaseUrl.hostname)
+      || parsedBaseUrl.hostname.endsWith(".local")) {
+      return { status: 400, body: { error: "代理地址必须是公开的 HTTPS 地址，不能使用本机或内网地址" } };
+    }
+
+    if (input.novelaiProtocol === "openai-compatible") {
+      const url = buildImageUrl(baseUrl, "generations");
+      const compatiblePrompt = input.negativePrompt
+        ? `${prompt}\\n\\nAvoid: ${input.negativePrompt}`
+        : prompt;
+      const headers = {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      };
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 120_000);
+      let res: Response;
+      try {
+        res = await externalFetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model,
+            prompt: compatiblePrompt,
+            size: input.size || "832x1216",
+            n: 1,
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        return { status: 502, body: { error: `OpenAI 兼容生图代理失败 ${res.status}: ${detail.slice(0, 600)}` } };
+      }
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      if (contentType.startsWith("image/")) {
+        const buffer = Buffer.from(await res.arrayBuffer());
+        return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
+      }
+      const json = await res.json().catch(() => null);
+      const extracted = extractFromObject(json);
+      if (!extracted) {
+        return { status: 502, body: { error: "代理响应中没有识别到图片，请确认接口返回 OpenAI 图片格式（data[].b64_json 或 url）" } };
+      }
+      if (extracted.kind === "url") {
+        const image = await fetchImageUrl(extracted.url);
+        return { status: 200, body: { b64: image.b64, mimeType: image.mimeType, revisedPrompt: extracted.revisedPrompt } };
+      }
+      return { status: 200, body: { b64: extracted.b64, mimeType: extracted.mimeType || "image/png", revisedPrompt: extracted.revisedPrompt } };
+    }
+
     const { width, height } = getNovelAiResolution(input.size);
 
-    const url = "https://image.novelai.net/ai/generate-image";
+    const url = `${baseUrl.replace(/\\/+$/, "")}/ai/generate-image`;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
