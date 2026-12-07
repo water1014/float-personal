@@ -1,5 +1,7 @@
 name: Build Android Shell APK
 
+# Build both the remote shell and the fully packaged local-UI APK on the feature branch.
+
 on:
   workflow_dispatch:
     inputs:
