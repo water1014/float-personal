@@ -193,6 +193,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
     const [shortTermEvents, setShortTermEvents] = useState<NativeTimelineEntry[]>([]);
     const [sharedEvents, setSharedEvents] = useState<NativeTimelineEntry[]>([]);
     const [expandedId, setExpandedId] = useState<string | null>(null);
+    const [memorySearchQuery, setMemorySearchQuery] = useState("");
     const [loading, setLoading] = useState(false);
     const [summarizing, setSummarizing] = useState(false);
     const [rebuildingCore, setRebuildingCore] = useState(false);
@@ -569,10 +570,22 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
 
     const renderMemoryEntries = (type: MemoryEntry["type"], entries: MemoryEntry[], emptyText: string) => {
         const label = type === "core" ? "核心记忆" : "长期记忆";
+        const normalizedQuery = memorySearchQuery.trim().toLocaleLowerCase();
+        const visibleEntries = normalizedQuery
+            ? entries.filter(entry => entry.content.toLocaleLowerCase().includes(normalizedQuery))
+            : entries;
         return (
             <>
                 {entries.length > 0 && (
                     <div className="mem-entry-toolbar">
+                        <input
+                            className="ui-input mem-search-input"
+                            type="search"
+                            value={memorySearchQuery}
+                            onChange={event => setMemorySearchQuery(event.target.value)}
+                            placeholder="搜索这份记忆档案"
+                            aria-label="搜索记忆"
+                        />
                         <button
                             className="mem-entry-add-btn"
                             onClick={() => openCreateMemoryEditor(type)}
@@ -596,16 +609,16 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         onClick={() => setEntryMenuId(null)}
                     />
                 )}
-                {entries.length === 0 ? (
+                {visibleEntries.length === 0 ? (
                     <div className="mem-empty-card">
-                        <p>{emptyText}</p>
+                        <p>{entries.length > 0 ? "没有找到匹配的记忆" : emptyText}</p>
                         <button className="mem-empty-add-btn" onClick={() => openCreateMemoryEditor(type)}>
                             <Plus size={14} />
                             <span>新增{label}</span>
                         </button>
                     </div>
                 ) : (
-                    entries.map(entry => {
+                    visibleEntries.map(entry => {
                         const memorySignal = getMemoryDecaySnapshot(entry);
                         return (
                         <div
@@ -623,6 +636,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
                                     <span className="ts-11 text-secondary" style={{ letterSpacing: "1px" }}>[ DATE: {relativeTime(entry.createdAt)} ]</span>
                                     <span className="mem-origin-badge" title="本地计算的情绪坐标与记忆留存权重">{memorySignal.emotion.label} · {Math.round(memorySignal.retention * 100)}%</span>
+                                    {entry.metadata?.unresolved === true && <span className="mem-origin-badge is-manual">待续</span>}
                                 </div>
                                 <div className="mem-report-actions">
                                     <span className={`mem-origin-badge ${isManualMemoryEntry(entry) ? "is-manual" : ""}`}>
