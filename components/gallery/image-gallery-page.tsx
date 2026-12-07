@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Copy, Image as ImageIcon, Trash2, X } from "lucide-react";
-import { PageShell } from "@/components/ui/page-shell";
 import { loadMediaBlob, isMediaStoreRef } from "@/lib/media-cache-storage";
 import {
   listImageGalleryItems,
@@ -21,7 +20,7 @@ const FILTERS: Array<{ id: GalleryFilter; label: string }> = [
   { id: "character-sent", label: "角色发来的" },
 ];
 
-export function ImageGalleryPage({ onBack }: { onBack: () => void }) {
+export function ImageGalleryPage() {
   const [filter, setFilter] = useState<GalleryFilter>("all");
   const [items, setItems] = useState<ImageGalleryItem[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -99,7 +98,7 @@ export function ImageGalleryPage({ onBack }: { onBack: () => void }) {
     source === "generated" ? "AI 生成" : source === "user-sent" ? "我发出的" : "角色发来的";
 
   return (
-    <PageShell title="相册" onBack={selected ? () => setSelected(null) : onBack}>
+    <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="flex-1 overflow-y-auto px-4 pb-8">
         {selected ? (
           <div className="flex flex-col gap-3">
@@ -159,6 +158,6 @@ export function ImageGalleryPage({ onBack }: { onBack: () => void }) {
           </>
         )}
       </div>
-    </PageShell>
+    </div>
   );
 }
