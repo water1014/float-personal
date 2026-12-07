@@ -793,6 +793,8 @@ function normalizeImageGenerationSettings(settings: Partial<ImageGenerationSetti
 
     const novelai: import("./settings-types").NovelAiSettings = {
         apiKey: typeof rawNai?.apiKey === "string" ? rawNai.apiKey : "",
+        baseUrl: typeof rawNai?.baseUrl === "string" ? rawNai.baseUrl.trim() : DEFAULT_IMAGE_GENERATION_SETTINGS.novelai!.baseUrl,
+        protocol: rawNai?.protocol === "openai-compatible" ? "openai-compatible" : "native",
         activePresetId,
         presets: naiPresets,
     };
