@@ -878,6 +878,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun readSensor(kind: String): String {
+            if (kind == "steps" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.ACTIVITY_RECOGNITION), 7104) }
+                return JSONObject().put("ok", false).put("error", "activity_recognition_permission_required")
+                    .put("message", "请在系统弹窗中允许 Float 读取身体活动数据，然后重新询问。").toString()
+            }
+            return PhoneSensorReader.read(this@MainActivity, kind).toString()
+        }
+
+        @JavascriptInterface
         fun getPhoneLocation(): String {
             val fine = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
             val coarse = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
