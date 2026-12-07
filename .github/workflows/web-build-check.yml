@@ -3,19 +3,11 @@ name: Float Web Build Check
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [feature/novelai-proxy-adapters]
-    paths:
-      - "app/**"
-      - "components/**"
-      - "lib/**"
-      - "scripts/**"
-      - "package.json"
-      - "package-lock.json"
-      - "next.config.mjs"
-      - "tsconfig.json"
-      - ".github/workflows/web-build-check.yml"
 
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
