@@ -41,6 +41,7 @@ export type AndroidShellBridge = {
   changeAlarm?: (id: string, label: string, hour: number, minute: number, repeatDaysJson: string, enabled: boolean) => string;
   deleteAlarm?: (id: string) => string;
   requestExactAlarmPermission?: () => boolean;
+  getPhoneLocation?: () => string;
   hasUsageAccess?: () => boolean;
   requestUsageAccess?: () => boolean;
   getAppUsageStats?: (days: number) => string;
@@ -267,6 +268,11 @@ export const deletePhoneSchedule = (eventId: number): PhoneBridgeResult => {
   catch { return { ok: false, error: "invalid_response" }; }
 };
  
+export const getPhoneLocation = (): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.getPhoneLocation?.() || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
 export const listPhoneAlarms = (): PhoneBridgeResult => {
   try { return JSON.parse(window.AndroidShell?.listAlarms?.() || "{}"); }
   catch { return { ok: false, error: "invalid_response" }; }
