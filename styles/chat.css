@@ -7301,5 +7301,5 @@
 }
 .chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-plus-menu,
 .chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-plugin-input-toolbar {
-  grid-row: 2;
+  grid-row: auto;
 }
