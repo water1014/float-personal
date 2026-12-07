@@ -1969,11 +1969,11 @@ function MediaFileBubble({
     const openImagePromptEditor = useCallback(() => {
         const latestHasRef = hasCharacterReferenceImage(characterId);
         setHasRef(latestHasRef);
-        setImagePromptDraft(msg.mediaData?.label?.trim() || "");
+        setImagePromptDraft(msg.mediaData?.imageGenerationPrompt?.trim() || msg.mediaData?.label?.trim() || "");
         setImageUseReferenceDraft(latestHasRef && msg.mediaData?.useReferenceImage === true);
         setImageRetryError("");
         setShowImagePromptEditor(true);
-    }, [characterId, msg.mediaData?.label, msg.mediaData?.useReferenceImage]);
+    }, [characterId, msg.mediaData?.imageGenerationPrompt, msg.mediaData?.label, msg.mediaData?.useReferenceImage]);
 
     const handleRegenerateImage = useCallback(() => {
         const nextDescription = imagePromptDraft.trim();
