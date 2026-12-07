@@ -70,6 +70,13 @@ const PHONE_SCHEDULE_DELETE_SCHEMA = JSON.stringify({
     required: ["eventId"],
 });
 
+const PHONE_SENSOR_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        kind: { type: "string", enum: ["light", "proximity", "motion", "direction", "steps", "list"], description: "传感器类型：光照、距离、运动、方向、计步或列出传感器" },
+    },
+    required: ["kind"],
+});
 const PHONE_ALARM_ADD_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
@@ -119,6 +126,9 @@ const PHONE_CONTROL_USAGE_GUIDE = [
     "动作：读取手机网络",
     "说明：读取当前网络类型、本机 IP、Wi-Fi 名称和信号强度。Android 可能因定位权限未开启而隐藏 Wi-Fi 名称。",
     "示例：[执行动作:读取手机网络({})]",
+    "动作：读取手机传感器",
+    "说明：kind 可选 light（环境光 lux）、proximity（距离 cm）、motion（加速度）、direction（方位/俯仰/横滚）、steps（设备开机以来计步数）或 list（可用传感器清单）。计步首次需要用户授权身体活动权限。",
+    "示例：[执行动作:读取手机传感器({\"kind\":\"light\"})]",
     "动作：读取手机定位",
     "说明：仅当用户明确要求定位或基于当前位置执行任务时才读取。首次需授权位置权限；最多等待 60 秒获取实时定位，失败则返回最近一次定位，并标记 realtime 与 age_minutes。不要在用户未要求时主动读取或分享位置。",
     "示例：[执行动作:读取手机定位({})]",
@@ -1745,6 +1755,7 @@ const PHONE_CONTROL_SUBTOOLS: InternalToolDefinition[] = [
     { name: "添加系统日历日程", description: "向手机系统日历添加事件，默认提前 10 分钟提醒，必须等待用户确认后才写入。", parameterSchema: PHONE_SCHEDULE_WRITE_SCHEMA },
     { name: "修改系统日历日程", description: "修改系统日历事件，eventId 必须来自读取结果，必须等待用户确认。", parameterSchema: PHONE_SCHEDULE_CHANGE_SCHEMA },
     { name: "删除系统日历日程", description: "删除系统日历事件，eventId 必须来自读取结果，必须等待用户确认。", parameterSchema: PHONE_SCHEDULE_DELETE_SCHEMA },
+    { name: "读取手机传感器", description: "读取手机光照、距离、加速度、方向、计步传感器或列出可用传感器。计步需要身体活动权限。", parameterSchema: PHONE_SENSOR_SCHEMA },
     { name: "读取手机定位", description: "仅在用户明确要求时读取手机当前位置；首次需要系统位置权限，优先实时定位，最长等待 60 秒，超时返回最近一次定位并标记数据年龄。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
     { name: "读取手机闹钟", description: "读取 Float 在本机保存并由 Android AlarmManager 调度的闹钟。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
     { name: "添加手机闹钟", description: "创建本机闹钟，支持重复星期。操作前必须等待用户确认；首次可能需要允许 Float 设置精确闹钟。", parameterSchema: PHONE_ALARM_ADD_SCHEMA },
