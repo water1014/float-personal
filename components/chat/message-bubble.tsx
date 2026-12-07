@@ -2016,13 +2016,18 @@ function MediaFileBubble({
 
     useEffect(() => {
         let cancelled = false;
+        // Clear the previous document immediately. Otherwise switching between two
+        // HTML attachments can briefly (or permanently, if loading fails) show stale content.
+        setHtmlPreviewContent(null);
+        setHtmlPreviewOpen(false);
         if (!isHtmlDocument || !isMediaStoreRef(rawUrl)) {
-            setHtmlPreviewContent(null);
-            setHtmlPreviewOpen(false);
-            return;
+            return () => { cancelled = true; };
         }
         loadMediaBlob(rawUrl).then(async result => {
-            if (!result) return;
+            if (!result) {
+                if (!cancelled) setHtmlPreviewContent(null);
+                return;
+            }
             const source = await result.blob.text();
             if (!cancelled) setHtmlPreviewContent(source.slice(0, 2 * 1024 * 1024));
         }).catch(() => {
