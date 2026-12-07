@@ -36,10 +36,14 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Decode keystore (optional)
+      - name: Decode and verify release keystore
         if: ${{ env.SHELL_KEYSTORE_BASE64 != '' }}
         run: |
+          test -n "$SHELL_KEYSTORE_PASSWORD"
+          test -n "$SHELL_KEY_ALIAS"
+          test -n "$SHELL_KEY_PASSWORD"
           echo "$SHELL_KEYSTORE_BASE64" | base64 -d > /tmp/shell.keystore
+          keytool -list -keystore /tmp/shell.keystore -storepass "$SHELL_KEYSTORE_PASSWORD" -alias "$SHELL_KEY_ALIAS" >/dev/null
           echo "SHELL_KEYSTORE_FILE=/tmp/shell.keystore" >> "$GITHUB_ENV"
 
       - name: Validate site URL
@@ -53,8 +57,16 @@ jobs:
             *) echo "::error::SHELL_SITE_URL 必须使用 HTTPS。"; exit 1 ;;
           esac
 
-      - name: Build APKs
-        run: gradle -p android-shell assembleDebug assembleRelease
+      - name: Build Debug APK
+        run: gradle -p android-shell assembleDebug
+
+      - name: Build signed Release APK
+        if: ${{ env.SHELL_KEYSTORE_BASE64 != '' }}
+        run: gradle -p android-shell assembleRelease
+
+      - name: Skip unsigned Release APK
+        if: ${{ env.SHELL_KEYSTORE_BASE64 == '' }}
+        run: echo "::notice::Release APK skipped because signing secrets are not configured. Debug APK is available for testing."
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -62,8 +74,9 @@ jobs:
           name: float-shell-debug
           path: android-shell/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload release APK
+      - name: Upload signed release APK
+        if: ${{ env.SHELL_KEYSTORE_BASE64 != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: float-shell-release
+          name: float-shell-release-signed
           path: android-shell/app/build/outputs/apk/release/*.apk
