@@ -27,6 +27,11 @@ export type AndroidShellBridge = {
   requestOpenCodeHttp?: (requestId: string, method: string, url: string, headersJson: string, body: string) => boolean;
   cancelNativeHttp?: (requestId: string) => void;
   getBatteryInfo?: () => string;
+  getDeviceInfo?: () => string;
+  getInstalledApps?: () => string;
+  getNetworkInfo?: () => string;
+  getSoundState?: () => string;
+  setSoundState?: (mode: string, dnd: string, stream: string, level: number) => string;
   hasUsageAccess?: () => boolean;
   requestUsageAccess?: () => boolean;
   getAppUsageStats?: (days: number) => string;
@@ -229,3 +234,28 @@ export const revokePhoneFolder = (): boolean => {
 
 export const overwritePhoneFile = (documentId: string, base64Data: string): boolean =>
   window.AndroidShell?.overwriteDocument?.(documentId, base64Data) ?? false;
+
+export const getPhoneDeviceInfo = (): Record<string, unknown> => {
+  try { return JSON.parse(window.AndroidShell?.getDeviceInfo?.() || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+export const getPhoneInstalledApps = (): Record<string, unknown> => {
+  try { return JSON.parse(window.AndroidShell?.getInstalledApps?.() || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+export const getPhoneNetworkInfo = (): Record<string, unknown> => {
+  try { return JSON.parse(window.AndroidShell?.getNetworkInfo?.() || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+export const getPhoneSoundState = (): Record<string, unknown> => {
+  try { return JSON.parse(window.AndroidShell?.getSoundState?.() || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+export const setPhoneSoundState = (mode = "", dnd = "", stream = "", level = -1): Record<string, unknown> => {
+  try { return JSON.parse(window.AndroidShell?.setSoundState?.(mode, dnd, stream, level) || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
