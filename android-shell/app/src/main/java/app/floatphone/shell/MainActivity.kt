@@ -924,6 +924,138 @@ class MainActivity : AppCompatActivity() {
             return DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
         }
 
+        /** Basic device identity; no special permission is required. */
+        @JavascriptInterface
+        fun getDeviceInfo(): String = JSONObject()
+            .put("brand", Build.BRAND ?: "")
+            .put("manufacturer", Build.MANUFACTURER ?: "")
+            .put("model", Build.MODEL ?: "")
+            .put("device", Build.DEVICE ?: "")
+            .put("androidVersion", Build.VERSION.RELEASE ?: "")
+            .put("sdkInt", Build.VERSION.SDK_INT)
+            .put("ok", true)
+            .toString()
+
+        /** List launchable apps only; does not inspect app-private data. */
+        @JavascriptInterface
+        fun getInstalledApps(): String {
+            return runCatching {
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val rows = packageManager.queryIntentActivities(intent, 0)
+                    .mapNotNull { info ->
+                        val packageName = info.activityInfo?.packageName ?: return@mapNotNull null
+                        JSONObject()
+                            .put("name", info.loadLabel(packageManager)?.toString() ?: packageName)
+                            .put("packageName", packageName)
+                    }
+                    .distinctBy { it.optString("packageName") }
+                    .sortedBy { it.optString("name").lowercase() }
+                JSONObject().put("ok", true).put("apps", JSONArray(rows)).toString()
+            }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "query_failed").toString() }
+        }
+
+        /** Network metadata. Wi-Fi SSID is redacted by Android unless location permission is granted. */
+        @SuppressLint("MissingPermission")
+        @JavascriptInterface
+        fun getNetworkInfo(): String {
+            return runCatching {
+                val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                val network = manager.activeNetwork
+                val caps = network?.let { manager.getNetworkCapabilities(it) }
+                val links = network?.let { manager.getLinkProperties(it) }
+                var wifiName = ""
+                var wifiSignal = -1
+                if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                    val wifi = caps.transportInfo as? android.net.wifi.WifiInfo
+                    wifiName = wifi?.ssid.orEmpty().removePrefix("\"").removeSuffix("\"")
+                        .takeUnless { it.equals("<unknown ssid>", true) }.orEmpty()
+                    wifiSignal = wifi?.rssi ?: -1
+                }
+                val ip = links?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }?.address?.hostAddress.orEmpty()
+                JSONObject().put("ok", true)
+                    .put("transport", when {
+                        caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+                        caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+                        caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+                        else -> "unknown"
+                    })
+                    .put("wifiName", wifiName)
+                    .put("wifiSignalDbm", wifiSignal)
+                    .put("ip", ip)
+                    .put("ssidPermissionRequired", wifiName.isBlank() && caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
+                    .toString()
+            }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "network_unavailable").toString() }
+        }
+
+        /** Current ringer/DND and media stream levels, normalized to 0..100. */
+        @JavascriptInterface
+        fun getSoundState(): String {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val notification = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            fun level(stream: Int): Int {
+                val max = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+                return (audio.getStreamVolume(stream) * 100f / max).toInt()
+            }
+            return JSONObject()
+                .put("ok", true)
+                .put("mode", when (audio.ringerMode) {
+                    AudioManager.RINGER_MODE_SILENT -> "silent"
+                    AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+                    else -> "normal"
+                })
+                .put("dnd", notification.currentInterruptionFilter == android.app.NotificationManager.INTERRUPTION_FILTER_NONE)
+                .put("dndPermission", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) notification.isNotificationPolicyAccessGranted else true)
+                .put("music", level(AudioManager.STREAM_MUSIC))
+                .put("ring", level(AudioManager.STREAM_RING))
+                .put("notification", level(AudioManager.STREAM_NOTIFICATION))
+                .put("alarm", level(AudioManager.STREAM_ALARM))
+                .toString()
+        }
+
+        /** Change only explicitly supplied sound fields. DND requires user-granted policy access. */
+        @JavascriptInterface
+        fun setSoundState(mode: String, dnd: String, stream: String, level: Int): String {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val notification = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            var error = ""
+            if (mode.isNotBlank()) {
+                when (mode.lowercase()) {
+                    "normal" -> audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    "vibrate" -> audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+                    "silent" -> audio.ringerMode = AudioManager.RINGER_MODE_SILENT
+                    else -> error = "invalid_mode"
+                }
+            }
+            if (stream.isNotBlank() && level >= 0) {
+                val target = when (stream.lowercase()) {
+                    "music" -> AudioManager.STREAM_MUSIC
+                    "ring" -> AudioManager.STREAM_RING
+                    "notification" -> AudioManager.STREAM_NOTIFICATION
+                    "alarm" -> AudioManager.STREAM_ALARM
+                    else -> -1
+                }
+                if (target < 0) error = "invalid_stream"
+                else {
+                    val max = audio.getStreamMaxVolume(target)
+                    audio.setStreamVolume(target, (level.coerceIn(0, 100) * max / 100f).toInt(), 0)
+                }
+            }
+            if (dnd == "true" || dnd == "false") {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !notification.isNotificationPolicyAccessGranted) {
+                    runOnUiThread {
+                        runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
+                    error = "dnd_permission_required"
+                } else {
+                    notification.setInterruptionFilter(
+                        if (dnd == "true") android.app.NotificationManager.INTERRUPTION_FILTER_NONE
+                        else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+                    )
+                }
+            }
+            return JSONObject().put("ok", error.isBlank()).put("error", error).put("state", JSONObject(getSoundState())).toString()
+        }
+
         /** 查看无障碍服务是否已由用户在系统设置中开启。 */
         @JavascriptInterface
         fun isAccessibilityEnabled(): Boolean = FloatAccessibilityService.isEnabled(this@MainActivity)
