@@ -462,7 +462,7 @@ class MainActivity : AppCompatActivity() {
                 || !target.host.equals("opencode.ai", ignoreCase = true)
                 || target.port !in listOf(-1, 443)
                 || !(target.path ?: "").startsWith("/inference/go/")
-                || target.userInfo != null
+                || (target.encodedAuthority ?: "").contains("@")
             ) return false
 
             val headerValues = runCatching { JSONObject(headersJson) }.getOrNull() ?: return false
@@ -485,13 +485,13 @@ class MainActivity : AppCompatActivity() {
                 requestBuilder.header(name, value)
             }
 
-            val authorization = headerValues.optString("Authorization", "")
+            val authorization = headerValues.optString("authorization", "")
             if (!authorization.startsWith("Bearer ") || authorization.length > 2055) return false
 
             val request = if (safeMethod == "GET") {
                 requestBuilder.get().build()
             } else {
-                val contentType = headerValues.optString("Content-Type", "application/json")
+                val contentType = headerValues.optString("content-type", "application/json")
                 val mediaType = runCatching { contentType.toMediaType() }.getOrNull() ?: return false
                 requestBuilder.post(body.toRequestBody(mediaType)).build()
             }
