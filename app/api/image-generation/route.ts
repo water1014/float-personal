@@ -230,6 +230,9 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
       const compatiblePrompt = input.negativePrompt
         ? `${prompt}\n\nAvoid: ${input.negativePrompt}`
         : prompt;
+      const compatibleSize = input.size === "832x1216" ? "1024x1536"
+        : input.size === "1216x832" ? "1536x1024"
+        : input.size || "1024x1024";
       const headers = {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
@@ -244,7 +247,7 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
           body: JSON.stringify({
             model,
             prompt: compatiblePrompt,
-            size: input.size || "832x1216",
+            size: compatibleSize,
             n: 1,
           }),
           signal: controller.signal,
