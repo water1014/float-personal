@@ -168,6 +168,13 @@ object PhoneAlarmScheduler {
         return null
     }
 
+    fun rescheduleIfPermissionChanged(context: Context) {
+        val current = canScheduleExact(context)
+        val wasAllowed = prefs(context).getBoolean("exact_permission_last", false)
+        if (current && !wasAllowed) rescheduleAll(context)
+        prefs(context).edit().putBoolean("exact_permission_last", current).apply()
+    }
+
     fun rescheduleAll(context: Context) {
         if (!canScheduleExact(context)) return
         val items = read(context)
