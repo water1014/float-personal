@@ -87,6 +87,10 @@ import {
     performPhoneAction,
     openPhoneApp,
     getPhoneBatteryInfo,
+    getPhoneDeviceInfo,
+    getPhoneInstalledApps,
+    getPhoneNetworkInfo,
+    getPhoneSoundState,
     getPhoneAppUsageStats,
     hasPhoneUsageAccess,
     openPhoneUsageAccessSettings,
@@ -1116,7 +1120,11 @@ function stringArrayArg(args: Record<string, unknown>, key: string): string[] | 
 }
 
 function isPhoneControlToolName(name: string): boolean {
-    return name === "读取手机电量"
+    return name === "读取手机设备信息"
+        || name === "列出已安装应用"
+        || name === "读取手机网络"
+        || name === "读取手机声音状态"
+        || name === "读取手机电量"
         || name === "读取手机应用使用时间"
         || name === "截取手机当前屏幕"
         || name === "读取手机当前屏幕"
@@ -1142,6 +1150,30 @@ async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionCo
     }
 
     try {
+        if (call.name === "读取手机设备信息") {
+            const info = getPhoneDeviceInfo();
+            if (!info.ok) return { name: call.name, success: false, error: String(info.error || "读取设备信息失败") };
+            return { name: call.name, success: true, data: JSON.stringify(info, null, 2), userNotice: "已读取手机设备信息" };
+        }
+
+        if (call.name === "列出已安装应用") {
+            const result = getPhoneInstalledApps();
+            if (!result.ok) return { name: call.name, success: false, error: String(result.error || "读取应用列表失败") };
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2).slice(0, 16000), userNotice: "已读取已安装应用列表" };
+        }
+
+        if (call.name === "读取手机网络") {
+            const result = getPhoneNetworkInfo();
+            if (!result.ok) return { name: call.name, success: false, error: String(result.error || "读取网络信息失败") };
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2), userNotice: "已读取手机网络状态" };
+        }
+
+        if (call.name === "读取手机声音状态") {
+            const result = getPhoneSoundState();
+            if (!result.ok) return { name: call.name, success: false, error: "读取声音状态失败" };
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2), userNotice: "已读取手机声音状态" };
+        }
+
         if (call.name === "读取手机电量") {
             const battery = getPhoneBatteryInfo();
             if (!battery.available) return { name: call.name, success: false, error: "暂时无法读取电池信息。" };
