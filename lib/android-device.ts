@@ -32,6 +32,10 @@ export type AndroidShellBridge = {
   getNetworkInfo?: () => string;
   getSoundState?: () => string;
   setSoundState?: (mode: string, dnd: string, stream: string, level: number) => string;
+  listSchedules?: (startMs: number, endMs: number) => string;
+  addSchedule?: (title: string, description: string, startMs: number, endMs: number, location: string) => string;
+  changeSchedule?: (eventId: number, title: string, description: string, startMs: number, endMs: number, location: string) => string;
+  deleteSchedule?: (eventId: number) => string;
   hasUsageAccess?: () => boolean;
   requestUsageAccess?: () => boolean;
   getAppUsageStats?: (days: number) => string;
@@ -235,6 +239,23 @@ export const revokePhoneFolder = (): boolean => {
 export const overwritePhoneFile = (documentId: string, base64Data: string): boolean =>
   window.AndroidShell?.overwriteDocument?.(documentId, base64Data) ?? false;
 
+
+export const listPhoneSchedules = (startMs = 0, endMs = 0): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.listSchedules?.(startMs, endMs) || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+export const addPhoneSchedule = (title: string, description: string, startMs: number, endMs: number, location = ""): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.addSchedule?.(title, description, startMs, endMs, location) || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+export const changePhoneSchedule = (eventId: number, title: string, description: string, startMs: number, endMs: number, location = ""): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.changeSchedule?.(eventId, title, description, startMs, endMs, location) || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+export const deletePhoneSchedule = (eventId: number): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.deleteSchedule?.(eventId) || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
 type PhoneBridgeResult = Record<string, unknown> & { ok?: boolean; error?: unknown };
 
 export const listPhoneSchedules = (startMs = 0, endMs = 0): PhoneBridgeResult => {
