@@ -152,6 +152,11 @@ class MainActivity : AppCompatActivity() {
         else -> emptyList()
     }
 
+    override fun onResume() {
+        super.onResume()
+        runCatching { PhoneAlarmScheduler.rescheduleAll(this) }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
