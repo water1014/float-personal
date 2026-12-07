@@ -90,9 +90,17 @@ try {
   const exportedCss = path.join(outDir, "_next", "static", "css");
   try {
     await stat(exportedCss);
+    const cssFiles = (await readdir(exportedCss)).filter((name) => name.endsWith(".css"));
+    if (cssFiles.length === 0) {
+      throw new Error("Android static export contains no CSS files; refusing to package an unstyled white-screen APK.");
+    }
     run("node", ["scripts/restore-backdrop-filter.mjs", "--dir", exportedCss]);
+    console.log("[android-local-ui] verified " + cssFiles.length + " exported stylesheet(s)");
   } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
+    if (error?.code === "ENOENT") {
+      throw new Error("Android static export is missing _next/static/css; refusing to package a white-screen APK.");
+    }
+    throw error;
   }
 
   await rm(androidAssetsDir, { recursive: true, force: true });
