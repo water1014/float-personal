@@ -1,6 +1,9 @@
 package app.floatphone.shell
 
 import android.Manifest
+import android.app.AppOpsManager
+import android.app.AlertDialog
+import android.app.usage.UsageStatsManager
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ContentValues
@@ -10,6 +13,8 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.BatteryManager
+import android.os.Process
 import android.os.Bundle
 import android.util.Base64
 import android.util.Log
@@ -19,6 +24,7 @@ import android.provider.MediaStore
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.CookieManager
+import android.content.IntentFilter
 import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -374,9 +380,154 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun hasUsageStatsAccess(): Boolean {
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        return appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            packageName
+        ) == AppOpsManager.MODE_ALLOWED
+    }
+
+    private fun sendScreenCaptureResult(requestId: String, base64: String?, error: String?) {
+        val detail = JSONObject()
+            .put("requestId", requestId)
+            .put("mimeType", "image/jpeg")
+            .put("dataBase64", base64 ?: JSONObject.NULL)
+            .put("error", error ?: JSONObject.NULL)
+        webView.post {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('float:native-screen-capture',{detail:$detail}));",
+                null
+            )
+        }
+    }
+
     inner class ShellBridge {
         @JavascriptInterface
         fun getVersion(): String = VERSION
+
+        /** Battery data is local to the device and does not require a runtime permission. */
+        @JavascriptInterface
+        fun getBatteryInfo(): String {
+            val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                ?: return JSONObject().put("available", false).toString()
+            val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            val status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val plugged = battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+            return JSONObject()
+                .put("available", level >= 0)
+                .put("level", level)
+                .put("scale", scale)
+                .put("percent", if (level >= 0) (level * 100f / scale).toInt() else JSONObject.NULL)
+                .put("charging", status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL)
+                .put("status", status)
+                .put("plugged", plugged)
+                .put("temperatureC", battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) / 10.0)
+                .put("voltageMv", battery.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1))
+                .toString()
+        }
+
+        /** Usage access is a special Android permission that the user enables in Settings. */
+        @JavascriptInterface
+        fun hasUsageAccess(): Boolean = hasUsageStatsAccess()
+
+        @JavascriptInterface
+        fun requestUsageAccess(): Boolean {
+            return runCatching {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+        }
+
+        /** Returns per-app foreground time for the requested recent number of days (1..30). */
+        @JavascriptInterface
+        fun getAppUsageStats(days: Int): String {
+            if (!hasUsageStatsAccess()) {
+                return JSONObject().put("ok", false).put("error", "usage_access_not_granted").toString()
+            }
+            return try {
+                val now = System.currentTimeMillis()
+                val safeDays = days.coerceIn(1, 30)
+                val start = now - safeDays * 24L * 60L * 60L * 1000L
+                val manager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+                val stats = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, now)
+                val totals = linkedMapOf<String, Pair<Long, Long>>()
+                stats.orEmpty().forEach { item ->
+                    val old = totals[item.packageName] ?: (0L to 0L)
+                    totals[item.packageName] = (old.first + item.totalTimeInForeground) to maxOf(old.second, item.lastTimeUsed)
+                }
+                val rows = JSONArray()
+                totals.entries
+                    .filter { it.value.first > 0L }
+                    .sortedByDescending { it.value.first }
+                    .take(40)
+                    .forEach { (packageName, values) ->
+                        rows.put(JSONObject()
+                            .put("packageName", packageName)
+                            .put("foregroundTimeMs", values.first)
+                            .put("lastUsedAt", values.second))
+                    }
+                JSONObject()
+                    .put("ok", true)
+                    .put("days", safeDays)
+                    .put("from", start)
+                    .put("to", now)
+                    .put("apps", rows)
+                    .toString()
+            } catch (error: Exception) {
+                JSONObject().put("ok", false).put("error", error.message ?: "usage_query_failed").toString()
+            }
+        }
+
+        /**
+         * Starts a one-time capture only after an in-app confirmation.
+         * The screenshot is delivered to the page as a base64 JPEG event.
+         */
+        @JavascriptInterface
+        fun captureScreenOnce(requestId: String): Boolean {
+            val safeRequestId = requestId.take(80).filter { it.isLetterOrDigit() || it in "-_." }
+            if (safeRequestId.isBlank()) return false
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    sendScreenCaptureResult(safeRequestId, null, "当前 Android 版本不支持屏幕截图")
+                    return@runOnUiThread
+                }
+                val service = FloatAccessibilityService.instance
+                if (service == null) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("需要开启手机辅助权限")
+                        .setMessage("要读取当前屏幕，请先在系统设置中启用 Float 手机操作服务。开启后仍需每次确认截图。")
+                        .setNegativeButton("取消") { _, _ ->
+                            sendScreenCaptureResult(safeRequestId, null, "用户取消")
+                        }
+                        .setPositiveButton("前往设置") { _, _ ->
+                            sendScreenCaptureResult(safeRequestId, null, "请开启辅助服务后重新发起截图")
+                            runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        }
+                        .show()
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("允许角色读取当前屏幕？")
+                    .setMessage("本次会截取此刻屏幕并交给当前对话中的 AI。屏幕可能包含通知、聊天内容或其他隐私信息。只截取这一次，不会在后台持续录屏。")
+                    .setNegativeButton("不允许") { _, _ ->
+                        sendScreenCaptureResult(safeRequestId, null, "用户拒绝屏幕读取")
+                    }
+                    .setPositiveButton("允许一次") { _, _ ->
+                        service.captureScreenOnce { image ->
+                            if (image == null) {
+                                sendScreenCaptureResult(safeRequestId, null, "屏幕截图失败")
+                            } else {
+                                sendScreenCaptureResult(safeRequestId, image, null)
+                            }
+                        }
+                    }
+                    .show()
+            }
+            return true
+        }
 
         @JavascriptInterface
         fun saveFile(base64Data: String, requestedName: String, requestedMimeType: String): Boolean {
