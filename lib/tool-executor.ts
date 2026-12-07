@@ -91,6 +91,7 @@ import {
     getPhoneInstalledApps,
     getPhoneNetworkInfo,
     getPhoneSoundState,
+    getPhoneLocation,
     listPhoneSchedules,
     addPhoneSchedule,
     changePhoneSchedule,
@@ -1132,6 +1133,7 @@ function isPhoneControlToolName(name: string): boolean {
         || name === "列出已安装应用"
         || name === "读取手机网络"
         || name === "读取手机声音状态"
+        || name === "读取手机定位"
         || name === "读取系统日历日程"
         || name === "添加系统日历日程"
         || name === "修改系统日历日程"
@@ -1166,6 +1168,22 @@ async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionCo
     }
 
     try {
+
+        if (call.name === "读取手机定位") {
+            const result = getPhoneLocation();
+            if (!result.ok) {
+                const permissionHint = result.error === "location_permission_required"
+                    ? "已请求位置权限，请在 Android 弹窗中允许后重新询问。"
+                    : String(result.message || result.error || "读取手机定位失败");
+                return { name: call.name, success: false, error: permissionHint, userNotice: "需要手机位置权限" };
+            }
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify(result, null, 2),
+                userNotice: result.realtime === true ? "已获取实时手机位置" : "已返回最近一次手机位置",
+            };
+        }
 
         if (call.name === "读取手机闹钟") {
             const result = listPhoneAlarms();
