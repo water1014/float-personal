@@ -307,29 +307,32 @@ class MainActivity : AppCompatActivity() {
         })
 
         // Android edge-swipe / system Back:
-        // 1) Return through WebView navigation first.
-        // 2) At the Float home page, require a second Back within 2 seconds to exit.
-        // This prevents a casual vivo left-edge swipe from silently backgrounding Float.
-        var lastRootBackAt = 0L
+        // Always navigate back inside Float. Never finish the Activity from an
+        // edge gesture: on vivo devices the left-edge swipe is the user's normal
+        // navigation gesture and must not unexpectedly close the app.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (::webView.isInitialized && webView.canGoBack()) {
+                if (!::webView.isInitialized) return
+
+                if (webView.canGoBack()) {
                     webView.goBack()
-                    lastRootBackAt = 0L
                     return
                 }
 
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastRootBackAt <= 2_000L) {
-                    lastRootBackAt = 0L
-                    finish()
-                } else {
-                    lastRootBackAt = now
-                    Toast.makeText(
-                        this@MainActivity,
-                        "再返回一次即可退出 Float",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                // SPA routers may keep navigation in the page history even when
+                // WebView's native history stack reports no entry.
+                webView.evaluateJavascript(
+                    "(function(){if(window.history && window.history.length > 1){window.history.back();return 'back';}return 'root';})()"
+                ) { result ->
+                    if (result == "\"root\"") {
+                        runOnUiThread {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "已经在 Float 首页",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
                 }
             }
         })
