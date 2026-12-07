@@ -400,7 +400,7 @@ export function ImageGenerationSettings() {
                                 <option value="native">NovelAI 原生协议（官方 / 原生中转）</option>
                                 <option value="openai-compatible">OpenAI 兼容图片接口</option>
                             </Select>
-                            <span className="menu-desc ml-1">根据第三方代理文档选择。两种协议的请求格式不同。</span>
+                            <span className="menu-desc ml-1">根据第三方代理文档选择。OpenAI 兼容模式仅传递模型、提示词和尺寸；NAI 专属 Steps、CFG、采样器及 SMEA 参数不会生效，负面词会作为文本提示附加。</span>
                         </div>
 
                         <div className="flex flex-col gap-1">
