@@ -3594,16 +3594,19 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         let cancelled = false;
         const archiveMessages = async () => {
             const archivedIds = new Set(listImageGalleryItems().map(item => item.messageId).filter(Boolean));
+            const characters = loadCharacters();
             for (const message of messages) {
                 if (cancelled) return;
                 if ((message.mediaType !== "media_file" && message.mediaType !== "image") || !message.mediaUrl) continue;
-                if (message.mediaType === "media_file" && message.mediaData?.fileType !== "image") continue;
+                if (message.mediaType === "media_file" &&
+                    message.mediaData?.fileType !== "image" &&
+                    !String(message.mediaData?.fileType || "").startsWith("image/")) continue;
                 if (archivedIds.has(message.id)) continue;
                 const source = message.mediaData?.imageGenerationPrompt
                     ? "generated"
                     : message.role === "user" ? "user-sent" : "character-sent";
                 const senderId = message.senderCharacterId || (message.role === "assistant" ? session.contactId : undefined);
-                const sender = senderId ? loadCharacters().find(item => item.id === senderId) : undefined;
+                const sender = senderId ? characters.find(item => item.id === senderId) : undefined;
                 let mediaRef = message.mediaData?.imageGenerationMediaRef || message.mediaUrl;
                 // 相机/相册选择器传来的 data URL 转存为 IndexedDB Blob，避免把整张照片塞进 KV 文本。
                 if (mediaRef.startsWith("data:image/")) {
