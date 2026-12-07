@@ -1,6 +1,7 @@
 import type { ImageGenerationSettings, NovelAiPreset } from "./settings-types";
 import { loadImageGenerationSettings, DEFAULT_NOVELAI_PRESET } from "./settings-storage";
 import { loadCharacters } from "./character-storage";
+import { addImageGalleryItem } from "./image-gallery-storage";
 import JSZip from "jszip";
 import { getChatImageFromIndexedDB } from "./chat-asset-storage";
 import { storeMediaBlob } from "./media-cache-storage";
@@ -788,6 +789,14 @@ export async function generateImageFromConfiguredApi(params: {
     throwIfAborted(params.signal);
     const mediaRef = await storeMediaBlob(blob, mimeType, "image");
     throwIfAborted(params.signal);
+    addImageGalleryItem({
+      mediaRef,
+      source: "generated",
+      characterId: selectedCharacter?.id,
+      characterName: selectedCharacter?.name,
+      prompt: fullPrompt,
+      fileName: generatedImageFilename(description, mimeType),
+    });
     return {
       mediaRef,
       dataUrl: `data:${mimeType};base64,${data.b64}`,
