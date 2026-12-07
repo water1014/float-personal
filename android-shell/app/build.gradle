@@ -6,7 +6,61 @@ plugins {
 // 签名：CI 里通过环境变量注入 keystore（见 android-shell/README.md）；
 // 没有配置时 release 构建产出未签名 APK，debug 构建始终可直接安装测试。
 def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
-def siteUrl = (System.getenv("SHELL_SITE_URL") ?: "https://example.invalid").replaceAll('/+$', '')
+def configuredSiteUrl = (System.getenv("SHELL_SITE_URL") ?: "").trim()
+if (!configuredSiteUrl) {
+    throw new GradleException("请先设置 SHELL_SITE_URL（可访问的 HTTPS Float 站点地址），不能构建指向占位地址的 APK。")
+}
+if (!configuredSiteUrl.startsWith("https://")) {
+    throw new GradleException("SHELL_SITE_URL 必须使用 HTTPS。")
+}
+def siteUrl = configuredSiteUrl.replaceAll('/+
+
+android {
+    namespace 'app.floatphone.shell'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "app.floatphone.shell"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+        buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
+    }
+
+    buildFeatures { buildConfig true }
+
+    if (ksFile) {
+        signingConfigs {
+            release {
+                storeFile file(ksFile)
+                storePassword System.getenv("SHELL_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("SHELL_KEY_ALIAS")
+                keyPassword System.getenv("SHELL_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ksFile) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.activity:activity-ktx:1.9.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}
+, '')
 
 android {
     namespace 'app.floatphone.shell'
