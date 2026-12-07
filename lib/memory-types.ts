@@ -13,7 +13,7 @@ export type MemoryEntry = {
     createdAt: string;
     updatedAt: string;
     sourceMessageIds?: string[];
-    metadata?: Record<string, unknown>;
+    metadata?: Record<string, unknown>; // Local emotion, resolution and tags metadata; backward-compatible.
 };
 
 export type MemoryConfig = {
