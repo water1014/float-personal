@@ -46,7 +46,7 @@ export function buildChatCompletionsUrl(baseUrl: string): string {
  * Handles provider-specific headers (OpenRouter, Anthropic, etc.)
  * and custom proxy/relay sites that use standard Bearer auth.
  */
-export function buildRequestHeaders(config: ApiConfig, baseUrl: string): Record<string, string> {
+export function buildRequestHeaders(config: ApiConfig, baseUrl: string, sessionId?: string): Record<string, string> {
     const headers: Record<string, string> = {
         "Content-Type": "application/json",
     };
