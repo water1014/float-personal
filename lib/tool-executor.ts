@@ -95,6 +95,10 @@ import {
     addPhoneSchedule,
     changePhoneSchedule,
     deletePhoneSchedule,
+    listPhoneAlarms,
+    addPhoneAlarm,
+    changePhoneAlarm,
+    deletePhoneAlarm,
     getPhoneAppUsageStats,
     hasPhoneUsageAccess,
     openPhoneUsageAccessSettings,
@@ -1132,6 +1136,10 @@ function isPhoneControlToolName(name: string): boolean {
         || name === "添加系统日历日程"
         || name === "修改系统日历日程"
         || name === "删除系统日历日程"
+        || name === "读取手机闹钟"
+        || name === "添加手机闹钟"
+        || name === "修改手机闹钟"
+        || name === "删除手机闹钟"
         || name === "读取手机电量"
         || name === "读取手机应用使用时间"
         || name === "截取手机当前屏幕"
@@ -1158,6 +1166,30 @@ async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionCo
     }
 
     try {
+
+        if (call.name === "读取手机闹钟") {
+            const result = listPhoneAlarms();
+            if (!result.ok) return { name: call.name, success: false, error: String(result.error || "读取手机闹钟失败") };
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2), userNotice: "已读取手机闹钟" };
+        }
+
+        if (call.name === "添加手机闹钟" || call.name === "修改手机闹钟" || call.name === "删除手机闹钟") {
+            const validation = validatePhoneActionArgs(call.name, call.args);
+            if (validation) return { name: call.name, success: false, error: validation };
+            const request: PhoneActionRequest = {
+                capabilityId: PHONE_CONTROL_CAPABILITY_ID,
+                actionName: call.name,
+                args: { ...call.args, expectedPackageName: "__local_alarm__" },
+            };
+            return {
+                name: call.name,
+                success: true,
+                data: `闹钟操作已提交确认：${describePhoneAction(request)}。尚未更改本机闹钟。`,
+                pendingApproval: true,
+                pendingPhoneAction: request,
+                userNotice: "手机闹钟操作等待你确认",
+            };
+        }
 
         if (call.name === "读取系统日历日程") {
             const startMs = typeof call.args.startMs === "number" ? call.args.startMs : 0;
@@ -1364,6 +1396,27 @@ async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionCo
 function validatePhoneActionArgs(name: string, args: Record<string, unknown>): string | null {
     const numberArg = (key: string) => typeof args[key] === "number" && Number.isFinite(args[key]) ? Number(args[key]) : null;
 
+    if (name === "添加手机闹钟") {
+        const label = typeof args.label === "string" ? args.label.trim() : "";
+        const hour = numberArg("hour"), minute = numberArg("minute");
+        const days = args.repeatDays === undefined ? [] : args.repeatDays;
+        if (!label || label.length > 100 || hour === null || hour < 0 || hour > 23 || minute === null || minute < 0 || minute > 59) return "闹钟名称或时间无效。";
+        if (!Array.isArray(days) || days.some(day => !Number.isInteger(day) || Number(day) < 1 || Number(day) > 7)) return "重复星期必须是 1 到 7 的数组，空数组表示仅一次。";
+        return null;
+    }
+    if (name === "修改手机闹钟") {
+        const id = typeof args.id === "string" ? args.id.trim() : "";
+        const label = typeof args.label === "string" ? args.label.trim() : "";
+        const hour = numberArg("hour"), minute = numberArg("minute");
+        const days = args.repeatDays === undefined ? [] : args.repeatDays;
+        if (!id || id.length > 100 || !label || label.length > 100 || hour === null || hour < 0 || hour > 23 || minute === null || minute < 0 || minute > 59) return "闹钟 ID、名称或时间无效。";
+        if (!Array.isArray(days) || days.some(day => !Number.isInteger(day) || Number(day) < 1 || Number(day) > 7)) return "重复星期必须是 1 到 7 的数组。";
+        if (args.enabled !== undefined && typeof args.enabled !== "boolean") return "enabled 必须是布尔值。";
+        return null;
+    }
+    if (name === "删除手机闹钟") {
+        return typeof args.id === "string" && args.id.trim().length > 0 && args.id.length <= 100 ? null : "闹钟 ID 无效，必须来自读取结果。";
+    }
     if (name === "添加系统日历日程") {
         const title = typeof args.title === "string" ? args.title.trim() : "";
         const start = numberArg("startMs"), end = numberArg("endMs");
@@ -1410,6 +1463,12 @@ function validatePhoneActionArgs(name: string, args: Record<string, unknown>): s
 function describePhoneAction(request: PhoneActionRequest): string {
     const args = request.args;
     switch (request.actionName) {
+        case "添加手机闹钟":
+            return `添加闹钟“${String(args.label)}”，${String(args.hour).padStart(2, "0")}:${String(args.minute).padStart(2, "0")}，重复星期：${Array.isArray(args.repeatDays) && args.repeatDays.length ? args.repeatDays.join(",") : "仅一次"}`;
+        case "修改手机闹钟":
+            return `修改闹钟 ${String(args.id)} 为“${String(args.label)}” ${String(args.hour).padStart(2, "0")}:${String(args.minute).padStart(2, "0")}`;
+        case "删除手机闹钟":
+            return `删除本机闹钟 ${String(args.id)}`;
         case "添加系统日历日程":
             return `添加日程“${String(args.title)}”，时间 ${new Date(Number(args.startMs)).toLocaleString()} 至 ${new Date(Number(args.endMs)).toLocaleString()}`;
         case "修改系统日历日程":
@@ -1440,10 +1499,13 @@ export function approvePhoneActionRequest(request: PhoneActionRequest): ToolResu
     if (!isFloatAndroidShell()) {
         return { name: request.actionName, success: false, error: "Float Android Shell 不可用，操作未执行。" };
     }
+    const alarmAction = request.actionName === "添加手机闹钟"
+        || request.actionName === "修改手机闹钟"
+        || request.actionName === "删除手机闹钟";
     const calendarAction = request.actionName === "添加系统日历日程"
         || request.actionName === "修改系统日历日程"
         || request.actionName === "删除系统日历日程";
-    if (!calendarAction && !isPhoneControlEnabled()) {
+    if (!calendarAction && !alarmAction && !isPhoneControlEnabled()) {
         return { name: request.actionName, success: false, error: "Float Android Shell 或无障碍服务不可用，操作未执行。" };
     }
     const validation = validatePhoneActionArgs(request.actionName, request.args);
@@ -1471,6 +1533,29 @@ export function approvePhoneActionRequest(request: PhoneActionRequest): ToolResu
             name: request.actionName,
             success: ok,
             ...(ok ? { data: JSON.stringify(result), userNotice: "系统日历已更新" } : { error: String(result.error || "系统日历操作失败") }),
+        };
+    }
+    if (alarmAction) {
+        const days = Array.isArray(args.repeatDays) ? args.repeatDays.map(Number) : [];
+        let result: Record<string, unknown>;
+        if (request.actionName === "添加手机闹钟") {
+            result = addPhoneAlarm(String(args.label), Number(args.hour), Number(args.minute), days);
+        } else if (request.actionName === "修改手机闹钟") {
+            result = changePhoneAlarm(
+                String(args.id), String(args.label), Number(args.hour), Number(args.minute),
+                days, args.enabled !== false,
+            );
+        } else {
+            result = deletePhoneAlarm(String(args.id));
+        }
+        const ok = result.ok === true;
+        return {
+            name: request.actionName,
+            success: ok,
+            ...(ok ? { data: JSON.stringify(result), userNotice: "本机闹钟已更新" } : {
+                error: String(result.message || result.error || "本机闹钟操作失败"),
+                userNotice: result.error === "exact_alarm_permission_required" ? "需要允许 Float 设置精确闹钟" : undefined,
+            }),
         };
     }
     const currentScreen = readPhoneScreen();
