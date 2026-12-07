@@ -768,13 +768,6 @@ class MainActivity : AppCompatActivity() {
             return runCatching {
                 val start = if (startMs > 0L) startMs else System.currentTimeMillis() - 30L * 86400000L
                 val end = if (endMs > start) endMs else System.currentTimeMillis() + 180L * 86400000L
-                val builder = android.content.ContentUris.appendId(
-                    android.content.ContentUris.appendId(
-                        android.content.ContentUris.withAppendedId(
-                            android.provider.CalendarContract.Instances.CONTENT_URI, start
-                        ), end
-                    ), 0L
-                )
                 val uri = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon()
                     .appendPath(start.toString()).appendPath(end.toString()).build()
                 val rows = JSONArray()
