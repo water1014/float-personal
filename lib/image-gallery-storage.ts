@@ -38,6 +38,9 @@ function readItems(): ImageGalleryItem[] {
 
 function writeItems(items: ImageGalleryItem[]): void {
   kvSet(STORAGE_KEY, JSON.stringify(items));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("float-image-gallery-updated"));
+  }
 }
 
 export function listImageGalleryItems(source?: ImageGallerySource): ImageGalleryItem[] {
