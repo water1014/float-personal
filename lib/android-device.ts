@@ -36,6 +36,11 @@ export type AndroidShellBridge = {
   addSchedule?: (title: string, description: string, startMs: number, endMs: number, location: string) => string;
   changeSchedule?: (eventId: number, title: string, description: string, startMs: number, endMs: number, location: string) => string;
   deleteSchedule?: (eventId: number) => string;
+  listAlarms?: () => string;
+  addAlarm?: (label: string, hour: number, minute: number, repeatDaysJson: string) => string;
+  changeAlarm?: (id: string, label: string, hour: number, minute: number, repeatDaysJson: string, enabled: boolean) => string;
+  deleteAlarm?: (id: string) => string;
+  requestExactAlarmPermission?: () => boolean;
   hasUsageAccess?: () => boolean;
   requestUsageAccess?: () => boolean;
   getAppUsageStats?: (days: number) => string;
@@ -261,6 +266,30 @@ export const deletePhoneSchedule = (eventId: number): PhoneBridgeResult => {
   try { return JSON.parse(window.AndroidShell?.deleteSchedule?.(eventId) || "{}"); }
   catch { return { ok: false, error: "invalid_response" }; }
 };
+ 
+export const listPhoneAlarms = (): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.listAlarms?.() || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+export const addPhoneAlarm = (label: string, hour: number, minute: number, repeatDays: number[] = []): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.addAlarm?.(label, hour, minute, JSON.stringify(repeatDays)) || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+export const changePhoneAlarm = (id: string, label: string, hour: number, minute: number, repeatDays: number[] = [], enabled = true): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.changeAlarm?.(id, label, hour, minute, JSON.stringify(repeatDays), enabled) || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+export const deletePhoneAlarm = (id: string): PhoneBridgeResult => {
+  try { return JSON.parse(window.AndroidShell?.deleteAlarm?.(id) || "{}"); }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+export const requestPhoneExactAlarmPermission = (): boolean =>
+  window.AndroidShell?.requestExactAlarmPermission?.() ?? false;
+
 
 
 export const getPhoneDeviceInfo = (): PhoneBridgeResult => {
