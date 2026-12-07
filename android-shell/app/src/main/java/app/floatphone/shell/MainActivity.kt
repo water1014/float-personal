@@ -398,6 +398,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun overwriteDocument(documentId: String, base64Data: String): Boolean {
+            val tree = selectedTreeUri() ?: return false
+            val target = safeDocumentUri(tree, documentId) ?: return false
+            return try {
+                if (base64Data.length > 28 * 1024 * 1024) return false
+                val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+                if (bytes.size > 20 * 1024 * 1024) return false
+                val mime = contentResolver.getType(target) ?: return false
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) return false
+                contentResolver.openOutputStream(target, "wt")?.use { it.write(bytes) } ?: return false
+                true
+            } catch (_: Exception) { false }
+        }
+
+        @JavascriptInterface
         fun createDocument(parentDocumentId: String, requestedName: String, requestedMimeType: String, base64Data: String): Boolean {
             val tree = selectedTreeUri() ?: return false
             val parent = safeDocumentUri(tree, parentDocumentId) ?: return false
