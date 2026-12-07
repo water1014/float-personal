@@ -5,6 +5,7 @@
 //    绕过 opencode.ai 未开放浏览器 CORS 的问题。
 
 import type { LlmRequestPayload } from "./llm-provider-adapter";
+import { nativeOpenCodeFetch } from "./native-opencode-http";
 
 /**
  * The APK UI is served locally, but OpenCode Go needs a server-side relay because
@@ -26,6 +27,16 @@ export function fetchLlmPayload(
 ): Promise<Response> {
     const bodyText = JSON.stringify(payload.body);
     if (payload.serverProxy) {
+        // The APK uses OkHttp directly on-device. Web builds retain the Vercel
+        // relay because a normal browser fetch is subject to upstream CORS.
+        const nativeResponse = nativeOpenCodeFetch(payload.url, {
+            method: "POST",
+            headers: payload.headers,
+            body: bodyText,
+            signal: options.signal,
+        });
+        if (nativeResponse) return nativeResponse;
+
         return fetch(getOpenCodeProxyUrl(), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
