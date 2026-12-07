@@ -13,6 +13,7 @@ import {
   listPhoneFolder,
   readPhoneFileBase64,
   writePhoneFile,
+  overwritePhoneFile,
   createPhoneFolder,
   revokePhoneFolder,
   type FloatPhoneFile,
@@ -31,7 +32,7 @@ export function PhoneControlSettings() {
   const [fileError, setFileError] = useState("");
   const [newItemName, setNewItemName] = useState("");
   const [newItemContent, setNewItemContent] = useState("");
-  const [filePreview, setFilePreview] = useState<{ name: string; text: string } | null>(null);
+  const [filePreview, setFilePreview] = useState<{ id: string; name: string; text: string } | null>(null);
 
   const refreshStatus = useCallback(() => {
     const next = isPhoneControlEnabled();
@@ -124,6 +125,18 @@ export function PhoneControlSettings() {
     refreshFolder(folderId);
   };
 
+  const savePreviewFile = () => {
+    if (!filePreview) return;
+    const bytes = new TextEncoder().encode(filePreview.text);
+    let binary = "";
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    if (!overwritePhoneFile(filePreview.id, btoa(binary))) {
+      setFileError("保存修改失败，文件可能只读或超过 20 MB");
+      return;
+    }
+    setFileError("");
+  };
+
   const previewFile = (item: FloatPhoneFile) => {
     const base64 = readPhoneFileBase64(item.id);
     if (!base64) {
@@ -135,7 +148,7 @@ export function PhoneControlSettings() {
       const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
       const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
       if (item.mimeType.startsWith("text/") || /\\.(txt|md|json|csv|xml|html|css|js|log)$/i.test(item.name)) {
-        setFilePreview({ name: item.name, text: text.slice(0, 100000) });
+        setFilePreview({ id: item.id, name: item.name, text: text.slice(0, 100000) });
       } else {
         setFileError("文件已读取到 Float，但当前预览器只显示文本文件");
       }
@@ -290,7 +303,11 @@ export function PhoneControlSettings() {
               <span className="truncate text-sm font-medium">{filePreview.name}</span>
               <button type="button" className="ui-btn ui-btn-outline" onClick={() => setFilePreview(null)}>关闭</button>
             </div>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{filePreview.text}</pre>
+            <textarea className="ui-input w-full font-mono text-xs" rows={10} value={filePreview.text}
+              onChange={event => setFilePreview(current => current ? { ...current, text: event.target.value } : current)} />
+            <button type="button" className="ui-btn ui-btn-primary mt-2 w-full" onClick={savePreviewFile}>
+              保存文件修改
+            </button>
           </div>
         ) : null}
       </div>
