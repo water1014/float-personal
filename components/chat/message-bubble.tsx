@@ -1929,7 +1929,7 @@ function MediaFileBubble({
     const [imageFailureNotice, setImageFailureNotice] = useState("");
     const [htmlPreviewContent, setHtmlPreviewContent] = useState<string | null>(null);
     const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
-    const isHtmlDocument = /\\.(html?|xhtml)$/i.test(title);
+    const isHtmlDocument = /\.(html?|xhtml)$/i.test(title);
 
     useEffect(() => {
         if (!isMediaStoreRef(rawUrl)) {
