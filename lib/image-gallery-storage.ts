@@ -59,6 +59,10 @@ export function addImageGalleryItem(input: Omit<ImageGalleryItem, "id" | "create
   return item;
 }
 
+export function updateImageGalleryItem(id: string, patch: Partial<Pick<ImageGalleryItem, "prompt" | "fileName">>): void {
+  writeItems(readItems().map(item => item.id === id ? { ...item, ...patch } : item));
+}
+
 export function removeImageGalleryItem(id: string): void {
   writeItems(readItems().filter(item => item.id !== id));
 }
