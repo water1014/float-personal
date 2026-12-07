@@ -362,6 +362,7 @@ export function CloudServicesSetup({ onConfigChanged }: { onConfigChanged?: () =
         if (busy) return;
         setBusy("connect");
         const lines: string[] = [];
+        let pushMissing = false;
         try {
             // ① 云备份：测通即写入配置（保留自动备份等既有设置项）
             setProgress("连接云备份…");
@@ -394,9 +395,12 @@ export function CloudServicesSetup({ onConfigChanged }: { onConfigChanged?: () =
                     }
                     if (push.note) lines.push(`　注意：${push.note}`);
                 } else {
-                    lines.push(`离线推送：未检测到部署${push.error ? `（${push.error}）` : ""}，如需使用请走上方部署流程`);
+                    pushMissing = true;
+                    lines.push(`离线推送：尚未部署${push.error ? `（${push.error}）` : ""}`);
+                    lines.push("这次操作只完成了云备份连接和状态检查，并没有部署云函数。请返回个人云服务页，点「配置 / 部署」，勾选「离线推送」后开始部署。");
                 }
             } catch (err) {
+                pushMissing = true;
                 lines.push(`离线推送：探测失败（${err instanceof Error ? err.message : String(err)}）`);
             }
 
@@ -415,7 +419,7 @@ export function CloudServicesSetup({ onConfigChanged }: { onConfigChanged?: () =
             }
 
             setConnectOpen(false);
-            setResultDialog({ title: "连接完成", text: lines.join("\n") });
+            setResultDialog({ title: pushMissing ? "云备份已连接，推送尚未部署" : "连接完成", text: lines.join("\n") });
         } catch (err) {
             setConnectOpen(false);
             setResultDialog({
