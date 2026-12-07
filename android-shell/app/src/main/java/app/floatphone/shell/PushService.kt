@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -20,6 +19,16 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.util.UUID
 import kotlin.concurrent.thread
 
 /**
@@ -102,60 +111,95 @@ class PushService : Service() {
 
     private data class PushConfig(val supabaseUrl: String, val anonKey: String, val userId: String)
 
-    /** 借 WebView 的登录 Cookie 调站点接口获取连接参数。 */
-    private fun fetchConfig(): PushConfig? = runCatching {
-        val cookie = CookieManager.getInstance().getCookie(MainActivity.SITE_URL) ?: return null
-
-        fun getJson(path: String): JSONObject? {
-            val request = Request.Builder()
-                .url("${MainActivity.SITE_URL}$path")
-                .header("Cookie", cookie)
-                .header("Accept", "application/json")
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                return JSONObject(response.body?.string() ?: return null)
-            }
-        }
-
-        val me = getJson("/api/auth/me") ?: return null
-        val userId = me.optJSONObject("account")?.optString("id").orEmpty()
-        if (userId.isEmpty()) return null
-        val online = getJson("/api/online/config") ?: return null
-        if (!online.optBoolean("configured")) return null
-        val url = online.optString("supabaseUrl")
-        val key = online.optString("anonKey")
-        if (url.isEmpty() || key.isEmpty()) return null
-        registerShellSubscription(cookie, userId)
-        PushConfig(url.trimEnd('/'), key, userId)
-    }.getOrNull()
+    private data class PushConfig(val supabaseUrl: String, val anonKey: String, val userId: String)
+    private data class DeviceCredentials(val id: String, val token: String)
 
     /**
-     * 在站点注册一条合成推送订阅（endpoint = shell:<userId>）。
-     * 作用是让离线消息排期的"账号已订阅"门控放行，并让服务端知道
-     * 要往 shellpush 频道广播；服务端不会对它做 Web Push 投递。
+     * Per-install identity. The random bearer token is encrypted with an AES key
+     * held by Android Keystore; only the non-secret UUID is stored in preferences.
      */
-    private fun registerShellSubscription(cookie: String, userId: String) {
-        if (shellSubRegistered) return
-        runCatching {
-            val body = JSONObject()
-                .put("endpoint", "shell:$userId")
-                .put(
-                    "keys",
-                    JSONObject().put("p256dh", "shell").put("auth", "shell"),
-                )
-                .toString()
-                .toRequestBody("application/json".toMediaType())
-            val request = Request.Builder()
-                .url("${MainActivity.SITE_URL}/api/push/subscribe")
-                .header("Cookie", cookie)
-                .post(body)
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) shellSubRegistered = true
-            }
+    private fun deviceCredentials(): DeviceCredentials {
+        val prefs = getSharedPreferences("float_shell_push", MODE_PRIVATE)
+        val alias = "float_shell_push_device_v1"
+        val deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString()
+        fun key(): SecretKey {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val existing = store.getKey(alias, null) as? SecretKey
+            if (existing != null) return existing
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            generator.init(
+                KeyGenParameterSpec.Builder(
+                    alias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(true)
+                    .build(),
+            )
+            return generator.generateKey()
         }
+        fun decrypt(blob: String): String? = runCatching {
+            val parts = blob.split(":")
+            require(parts.size == 2)
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        }.getOrNull()
+
+        val existingToken = prefs.getString("token_blob", null)?.let(::decrypt)
+        if (!existingToken.isNullOrBlank()) {
+            prefs.edit().putString("device_id", deviceId).apply()
+            return DeviceCredentials(deviceId, existingToken)
+        }
+
+        val random = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val token = Base64.encodeToString(random, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        val blob = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(encrypted, Base64.NO_WRAP)
+        prefs.edit().putString("device_id", deviceId).putString("token_blob", blob).apply()
+        return DeviceCredentials(deviceId, token)
     }
+
+    /** Register this installation, then fetch only the public Realtime connection settings. */
+    private fun fetchConfig(): PushConfig? = runCatching {
+        val baseUrl = BuildConfig.PUSH_SERVER_URL.trimEnd('/')
+        if (!baseUrl.startsWith("https://")) return null
+        val credentials = deviceCredentials()
+        val registrationBody = JSONObject()
+            .put("deviceId", credentials.id)
+            .put("token", credentials.token)
+            .toString()
+            .toRequestBody("application/json".toMediaType())
+        val registration = Request.Builder()
+            .url("$baseUrl/api/push/shell/register")
+            .post(registrationBody)
+            .build()
+        client.newCall(registration).execute().use { response ->
+            if (!response.isSuccessful) return null
+        }
+
+        val configRequest = Request.Builder()
+            .url("$baseUrl/api/push/shell/register?deviceId=${credentials.id}")
+            .header("Authorization", "Bearer ${credentials.token}")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        val config = client.newCall(configRequest).execute().use { response ->
+            if (!response.isSuccessful) return null
+            JSONObject(response.body?.string() ?: return null)
+        }
+        if (!config.optBoolean("configured")) return null
+        val url = config.optString("supabaseUrl")
+        val key = config.optString("anonKey")
+        if (url.isBlank() || key.isBlank()) return null
+        shellSubRegistered = true
+        PushConfig(url.trimEnd('/'), key, "shell-device:${credentials.id}")
+    }.getOrNull()
 
     /** 跑一条 WebSocket 直到断开；返回是否属于正常关闭。 */
     private fun runSocket(config: PushConfig): Boolean {
