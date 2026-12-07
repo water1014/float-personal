@@ -228,9 +228,31 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        // Android edge-swipe / system Back:
+        // 1) Return through WebView navigation first.
+        // 2) At the Float home page, require a second Back within 2 seconds to exit.
+        // This prevents a casual vivo left-edge swipe from silently backgrounding Float.
+        var lastRootBackAt = 0L
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else moveTaskToBack(true)
+                if (::webView.isInitialized && webView.canGoBack()) {
+                    webView.goBack()
+                    lastRootBackAt = 0L
+                    return
+                }
+
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastRootBackAt <= 2_000L) {
+                    lastRootBackAt = 0L
+                    finish()
+                } else {
+                    lastRootBackAt = now
+                    Toast.makeText(
+                        this@MainActivity,
+                        "再返回一次即可退出 Float",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         })
 
