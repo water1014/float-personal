@@ -24,6 +24,7 @@ export type FloatScreenSnapshot =
 
 export type AndroidShellBridge = {
   getVersion?: () => string;
+  getPushServerUrl?: () => string;
   requestOpenCodeHttp?: (requestId: string, method: string, url: string, headersJson: string, body: string) => boolean;
   cancelNativeHttp?: (requestId: string) => void;
   getBatteryInfo?: () => string;
@@ -327,4 +328,14 @@ export const getPhoneSoundState = (): PhoneBridgeResult => {
 export const setPhoneSoundState = (mode = "", dnd = "", stream = "", level = -1): PhoneBridgeResult => {
   try { return JSON.parse(window.AndroidShell?.setSoundState?.(mode, dnd, stream, level) || "{}"); }
   catch { return { ok: false, error: "invalid_response" }; }
+};
+
+/** Server endpoint configured into the native APK; empty in a normal browser. */
+export const getFloatPushServerUrl = (): string => {
+  if (typeof window === "undefined") return "";
+  const value = window.AndroidShell?.getPushServerUrl?.() || "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password ? url.origin : "";
+  } catch { return ""; }
 };
