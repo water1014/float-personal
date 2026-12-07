@@ -3593,7 +3593,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     useEffect(() => {
         for (const message of messages) {
             if (message.mediaType !== "media_file" || message.mediaData?.fileType !== "image" || !message.mediaUrl) continue;
-            const source = message.role === "user" ? "user-sent" : "character-sent";
+            const source = message.mediaData?.imageGenerationPrompt
+                ? "generated"
+                : message.role === "user" ? "user-sent" : "character-sent";
             const senderId = message.senderCharacterId || (message.role === "assistant" ? session.contactId : undefined);
             const sender = senderId ? loadCharacters().find(item => item.id === senderId) : undefined;
             addImageGalleryItem({
@@ -3603,6 +3605,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 characterName: sender?.name || message.senderName || undefined,
                 sessionId: session.id,
                 fileName: message.mediaData.fileName,
+                prompt: message.mediaData.imageGenerationPrompt,
                 createdAt: message.createdAt ? new Date(message.createdAt).getTime() : undefined,
             });
         }
