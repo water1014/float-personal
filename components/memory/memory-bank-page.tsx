@@ -28,6 +28,7 @@ import { runCoreMemoryPipeline } from "@/lib/core-memory-builder";
 import { resolveAuxiliaryApiConfig, resolveUserIdentity } from "@/lib/settings-storage";
 import { generateEmbedding, resolveEmbeddingModel } from "@/lib/memory-embedding";
 import { BINDING_ACCENTS } from "@/lib/ui-accent-colors";
+import { analyzeMemoryEmotion, getMemoryDecaySnapshot } from "@/lib/memory-emotion-engine";
 
 type MemoryView = "list" | "detail" | "settings";
 type MemoryTab = "short" | "shared" | "core" | "long";
@@ -527,6 +528,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         ...(source.metadata ?? {}),
                         origin: isManualMemoryEntry(source) ? "user_manual" : "user_edited",
                         editedByUser: true,
+                        emotion: analyzeMemoryEmotion(content),
                     },
                 }
                 : {
@@ -541,6 +543,8 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                     updatedAt: now,
                     metadata: {
                         origin: "user_manual",
+                        emotion: analyzeMemoryEmotion(content),
+                        resolved: false,
                     },
                 };
 
@@ -600,7 +604,9 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         </button>
                     </div>
                 ) : (
-                    entries.map(entry => (
+                    entries.map(entry => {
+                        const memorySignal = getMemoryDecaySnapshot(entry);
+                        return (
                         <div
                             key={entry.id}
                             className={`g-card memory-report-card${entryMenuId === entry.id ? " is-menu-open" : ""}`}
@@ -613,7 +619,10 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                             }}
                         >
                             <div className="mem-report-head">
-                                <span className="ts-11 text-secondary" style={{ letterSpacing: "1px" }}>[ DATE: {relativeTime(entry.createdAt)} ]</span>
+                                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                    <span className="ts-11 text-secondary" style={{ letterSpacing: "1px" }}>[ DATE: {relativeTime(entry.createdAt)} ]</span>
+                                    <span className="mem-origin-badge" title="本地计算的情绪坐标与记忆留存权重">{memorySignal.emotion.label} · {Math.round(memorySignal.retention * 100)}%</span>
+                                </div>
                                 <div className="mem-report-actions">
                                     <span className={`mem-origin-badge ${isManualMemoryEntry(entry) ? "is-manual" : ""}`}>
                                         {isManualMemoryEntry(entry) ? "MANUAL" : "AUTO"}
@@ -659,7 +668,8 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                                 }
                             </div>
                         </div>
-                    ))
+                        );
+                    })
                 )}
             </>
         );
