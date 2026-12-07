@@ -1,13 +1,20 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import { Accessibility, Activity, ArrowLeft, Bell, Home, List, RefreshCw, Settings2, ShieldCheck, Smartphone } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Accessibility, Activity, ArrowLeft, Bell, FileText, Folder, FolderPlus, Home, List, RefreshCw, Settings2, ShieldCheck, Smartphone } from "lucide-react";
 import {
   isFloatAndroidShell,
   isPhoneControlEnabled,
   openPhoneControlSettings,
   readPhoneScreen,
   performPhoneAction,
+  choosePhoneFolder,
+  getPhoneFolder,
+  listPhoneFolder,
+  readPhoneFileBase64,
+  writePhoneFile,
+  createPhoneFolder,
+  type FloatPhoneFile,
   type FloatScreenSnapshot,
 } from "@/lib/android-device";
 
@@ -16,6 +23,12 @@ export function PhoneControlSettings() {
   const [enabled, setEnabled] = useState(() => isPhoneControlEnabled());
   const [snapshot, setSnapshot] = useState<FloatScreenSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
+  const [folderName, setFolderName] = useState("");
+  const [folderId, setFolderId] = useState("");
+  const [folderStack, setFolderStack] = useState<string[]>([]);
+  const [files, setFiles] = useState<FloatPhoneFile[]>([]);
+  const [fileError, setFileError] = useState("");
+  const [filePreview, setFilePreview] = useState<{ name: string; text: string } | null>(null);
 
   const refreshStatus = useCallback(() => {
     const next = isPhoneControlEnabled();
@@ -33,6 +46,103 @@ export function PhoneControlSettings() {
       setBusy(false);
     }
   }, [refreshStatus]);
+
+  const refreshFolder = useCallback((targetId?: string) => {
+    const root = getPhoneFolder();
+    if (!root) {
+      setFolderName("");
+      setFolderId("");
+      setFiles([]);
+      return;
+    }
+    setFolderName(root.name);
+    const id = targetId || folderId || root.id;
+    const result = listPhoneFolder(id);
+    if (!result.ok) {
+      setFileError(result.error);
+      setFiles([]);
+      return;
+    }
+    setFileError("");
+    setFolderId(id);
+    setFiles(result.items);
+  }, [folderId]);
+
+  useEffect(() => {
+    if (!inShell) return;
+    const onResume = () => refreshFolder();
+    window.addEventListener("focus", onResume);
+    document.addEventListener("visibilitychange", onResume);
+    refreshFolder();
+    return () => {
+      window.removeEventListener("focus", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, [inShell, refreshFolder]);
+
+  const openFolder = (item: FloatPhoneFile) => {
+    if (!item.isDirectory) return;
+    setFolderStack(stack => [...stack, folderId]);
+    refreshFolder(item.id);
+  };
+
+  const goFolderBack = () => {
+    const parent = folderStack[folderStack.length - 1];
+    if (!parent) {
+      const root = getPhoneFolder();
+      if (root) refreshFolder(root.id);
+      return;
+    }
+    setFolderStack(stack => stack.slice(0, -1));
+    refreshFolder(parent);
+  };
+
+  const makeFolder = () => {
+    if (!folderId) return;
+    const name = window.prompt("新文件夹名称");
+    if (!name?.trim()) return;
+    if (!createPhoneFolder(folderId, name.trim())) {
+      setFileError("创建文件夹失败");
+      return;
+    }
+    refreshFolder(folderId);
+  };
+
+  const makeTextFile = () => {
+    if (!folderId) return;
+    const name = window.prompt("文件名", "Float-note.txt");
+    if (!name?.trim()) return;
+    const body = window.prompt("文件内容");
+    if (body === null) return;
+    const bytes = new TextEncoder().encode(body);
+    let binary = "";
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    if (!writePhoneFile(folderId, name.trim(), "text/plain", btoa(binary))) {
+      setFileError("写入文件失败，可能超过 20 MB 或文件夹不允许写入");
+      return;
+    }
+    refreshFolder(folderId);
+  };
+
+  const previewFile = (item: FloatPhoneFile) => {
+    const base64 = readPhoneFileBase64(item.id);
+    if (!base64) {
+      setFileError("无法读取该文件，或文件超过 20 MB");
+      return;
+    }
+    try {
+      const binary = atob(base64);
+      const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      if (item.mimeType.startsWith("text/") || /\\.(txt|md|json|csv|xml|html|css|js|log)$/i.test(item.name)) {
+        setFilePreview({ name: item.name, text: text.slice(0, 100000) });
+      } else {
+        setFileError("文件已读取到 Float，但当前预览器只显示文本文件");
+      }
+    } catch {
+      setFileError("文件解码失败");
+    }
+  };
 
   const runAction = (action: "back" | "home" | "recents" | "notifications" | "quick_settings") => {
     if (!refreshStatus()) return;
@@ -124,6 +234,59 @@ export function PhoneControlSettings() {
             </div>
           ) : <p className="mt-3 text-sm opacity-60">暂时无法读取：{snapshot.reason}</p>
         ) : <p className="mt-3 text-sm opacity-60">点击“读取”后，这里会显示当前页面可访问的文字。</p>}
+      </div>
+
+      <div className="rounded-2xl border p-4" style={{ borderColor: "var(--c-border)", background: "var(--c-card)" }}>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="font-semibold">手机文件夹</h3>
+            <p className="mt-1 text-xs opacity-65">通过 Android 文件选择器授权指定目录</p>
+          </div>
+          <Folder size={20} className="opacity-60" />
+        </div>
+        <button type="button" className="ui-btn ui-btn-primary mt-3 w-full" onClick={() => choosePhoneFolder()}>
+          <Folder size={16} /> {folderName ? "更换授权文件夹" : "选择要授权的文件夹"}
+        </button>
+        {folderName ? (
+          <>
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <div className="min-w-0 text-xs opacity-70">已授权：{folderName}</div>
+              <button type="button" className="ui-btn ui-btn-outline shrink-0" onClick={() => refreshFolder()}>刷新</button>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" className="ui-btn ui-btn-outline" onClick={goFolderBack} disabled={!folderStack.length && folderId === getPhoneFolder()?.id}>
+                <ArrowLeft size={14} /> 上一级
+              </button>
+              <button type="button" className="ui-btn ui-btn-outline" onClick={makeFolder}>
+                <FolderPlus size={14} /> 新建文件夹
+              </button>
+              <button type="button" className="ui-btn ui-btn-outline" onClick={makeTextFile}>
+                <FileText size={14} /> 新建文本
+              </button>
+            </div>
+            <div className="mt-3 flex flex-col gap-1">
+              {files.map(item => (
+                <button key={item.id} type="button" className="flex items-center gap-3 rounded-xl px-3 py-3 text-left"
+                  style={{ background: "var(--c-bg-secondary)" }} onClick={() => item.isDirectory ? openFolder(item) : previewFile(item)}>
+                  {item.isDirectory ? <Folder size={18} className="shrink-0 opacity-65" /> : <FileText size={18} className="shrink-0 opacity-65" />}
+                  <span className="min-w-0 flex-1 truncate text-sm">{item.name}</span>
+                  <span className="text-[10px] opacity-45">{item.isDirectory ? "打开" : "预览"}</span>
+                </button>
+              ))}
+              {!files.length ? <p className="py-4 text-center text-xs opacity-50">这个文件夹暂时是空的</p> : null}
+            </div>
+          </>
+        ) : null}
+        {fileError ? <p className="mt-3 text-xs" style={{ color: "var(--c-danger)" }}>{fileError}</p> : null}
+        {filePreview ? (
+          <div className="mt-3 rounded-xl border p-3" style={{ borderColor: "var(--c-border)" }}>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="truncate text-sm font-medium">{filePreview.name}</span>
+              <button type="button" className="ui-btn ui-btn-outline" onClick={() => setFilePreview(null)}>关闭</button>
+            </div>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{filePreview.text}</pre>
+          </div>
+        ) : null}
       </div>
 
       <p className="px-1 text-xs leading-5 opacity-55">
