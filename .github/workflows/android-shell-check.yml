@@ -6,12 +6,11 @@ on:
     paths:
       - "android-shell/**"
       - ".github/workflows/android-shell-check.yml"
-  push:
-    branches: [feature/novelai-proxy-adapters]
-    paths:
-      - "android-shell/**"
-      - ".github/workflows/android-shell-check.yml"
 
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   compile:
     runs-on: ubuntu-latest
