@@ -878,6 +878,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun listAlarms(): String = PhoneAlarmScheduler.list(this@MainActivity).toString()
+
+        @JavascriptInterface
+        fun addAlarm(label: String, hour: Int, minute: Int, repeatDaysJson: String): String {
+            val days = runCatching { JSONArray(repeatDaysJson) }.getOrElse { JSONArray() }
+            return PhoneAlarmScheduler.add(this@MainActivity, label, hour, minute, days).toString()
+        }
+
+        @JavascriptInterface
+        fun changeAlarm(id: String, label: String, hour: Int, minute: Int, repeatDaysJson: String, enabled: Boolean): String {
+            val days = runCatching { JSONArray(repeatDaysJson) }.getOrElse { JSONArray() }
+            return PhoneAlarmScheduler.change(this@MainActivity, id, label, hour, minute, days, enabled).toString()
+        }
+
+        @JavascriptInterface
+        fun deleteAlarm(id: String): String = PhoneAlarmScheduler.delete(this@MainActivity, id).toString()
+
+        @JavascriptInterface
+        fun requestExactAlarmPermission(): Boolean {
+            PhoneAlarmScheduler.requestExactPermission(this@MainActivity)
+            return true
+        }
+
+        @JavascriptInterface
         fun saveFile(base64Data: String, requestedName: String, requestedMimeType: String): Boolean {
             return try {
                 if (base64Data.length > 56 * 1024 * 1024) return false
