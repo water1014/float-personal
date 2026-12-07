@@ -273,11 +273,13 @@ export function ImageGenerationSettings() {
         }
         setIsFetchingNaiModels(true);
         try {
-            const fetched = await fetchNovelAiModels(naiSettings.apiKey);
+            const fetched = await fetchNovelAiModels(naiSettings.apiKey, naiSettings.baseUrl, naiSettings.protocol);
             setNaiModels(fetched);
             setNaiTokenStatus({
                 success: true,
-                message: `NovelAI Token 有效，已加载 ${fetched.length} 个常用模型。`,
+                message: naiSettings.protocol === "native"
+                    ? `连接成功，已加载 ${fetched.length} 个常用模型。`
+                    : `已切换 OpenAI 兼容模式，提供常用模型名称供选择；具体可用模型以代理商文档为准。`,
             });
         } catch (err) {
             setNaiTokenStatus({ success: false, message: err instanceof Error ? err.message : String(err) });
@@ -419,7 +421,7 @@ export function ImageGenerationSettings() {
                                 }}
                                 placeholder="pst-..."
                             />
-                            <span className="menu-desc ml-1">填写官方 Persistent API Token，或第三方代理平台分配的密钥。</span>
+                            <span className="menu-desc ml-1">填写官方 Persistent API Token，或第三方代理平台分配的密钥。OpenAI 兼容模式下使用代理商提供的模型名称。</span>
                             {naiTokenStatus && (
                                 <div role={naiTokenStatus.success ? "status" : "alert"} className="mt-2">
                                     <Alert variant={naiTokenStatus.success ? "success" : "danger"}>
