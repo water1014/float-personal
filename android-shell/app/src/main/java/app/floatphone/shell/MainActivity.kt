@@ -205,6 +205,22 @@ class MainActivity : AppCompatActivity() {
                       // splash fails, instead of treating a successful Gradle build as proof.
                       if (window.__floatLocalProbeInstalled) return;
                       window.__floatLocalProbeInstalled = true;
+                      // The original mobile CSS media query requires coarse pointer + no hover.
+                      // Some Android WebViews do not report that combination, leaving the
+                      // phone mockup at its desktop design height. Force the native APK splash
+                      // to use the actual viewport, without changing the hosted web experience.
+                      var nativeSplashStyle = document.createElement('style');
+                      nativeSplashStyle.id = 'float-android-splash-layout';
+                      nativeSplashStyle.textContent = [
+                        'html, body { width:100% !important; height:100% !important; min-height:100% !important; margin:0 !important; overflow:hidden !important; }',
+                        '.app-root.splash-root { display:flex !important; position:fixed !important; inset:0 !important; width:100vw !important; height:100dvh !important; min-height:100dvh !important; margin:0 !important; padding:0 !important; overflow:hidden !important; background:#F1F2F6 !important; }',
+                        '.splash-shell-wrap, .splash-shell-wrap .phone-case, .splash-shell-wrap .phone-frame, .splash-phone-screen { position:relative !important; width:100vw !important; height:100dvh !important; min-height:100dvh !important; max-height:100dvh !important; margin:0 !important; padding:0 !important; border:0 !important; border-radius:0 !important; box-shadow:none !important; background:#F1F2F6 !important; overflow:hidden !important; }',
+                        '.splash-shell-wrap .phone-case, .splash-shell-wrap .phone-frame { background:transparent !important; }',
+                        '.splash-animation-stage { position:absolute !important; inset:0 !important; width:100% !important; height:100% !important; }',
+                        '.splash-animation-canvas { position:absolute !important; inset:0 !important; display:block !important; width:100% !important; height:100% !important; }'
+                      ].join('');
+                      (document.head || document.documentElement).appendChild(nativeSplashStyle);
+                      window.setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 80);
                       window.addEventListener('error', function (event) {
                         console.error('[FloatRuntimeProbe] window error', event.message, event.filename, event.lineno);
                       });
@@ -233,6 +249,9 @@ class MainActivity : AppCompatActivity() {
                           'canvas: ' + (canvas ? 'found' : 'missing') + ' / 2D: ' + canvasOk,
                           'canvas size: ' + (canvasRect ? Math.round(canvasRect.width) + ' x ' + Math.round(canvasRect.height) : 'n/a'),
                           'React root children: ' + (root ? root.children.length : 0),
+                          'viewport: ' + window.innerWidth + ' x ' + window.innerHeight,
+                          'mobile media: ' + window.matchMedia('(max-width: 500px) and (hover: none) and (pointer: coarse)').matches,
+                          'canvas CSS: ' + (canvas ? getComputedStyle(canvas).width + ' x ' + getComputedStyle(canvas).height : 'n/a'),
                           'CSS: ' + cssLinks.join(' | ')
                         ].join('\\n');
                         console.log('[FloatRuntimeProbe] ' + info);
