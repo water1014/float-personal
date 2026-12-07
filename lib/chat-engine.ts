@@ -1772,7 +1772,7 @@ export function buildNativeChatTools(enabledTools: EnabledTool[], expandedSource
             const subTools = capability ? getInternalCapabilitySubToolDefinitions(capability) : [];
             if (subTools.length > 0) {
                 for (const subTool of subTools) {
-                    registerTool(subTool.name, subTool.description, subTool.parameterSchema, sourceKey);
+                    registerTool(subTool.name, subTool.description, subTool.parameterSchema, sourceKey, subTool.usageGuide);
                 }
             }
         }
