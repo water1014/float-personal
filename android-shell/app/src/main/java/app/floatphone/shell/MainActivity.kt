@@ -219,6 +219,7 @@ class MainActivity : AppCompatActivity() {
                     (function () {
                       // Install the native viewport adjustment once. Runtime diagnostics are kept in Logcat only.
                       // The native Activity keeps Android's status bar outside the WebView viewport. Mark the page as standalone so Float uses the system status-bar inset instead of reserving its own 48px simulated header gap.
+                      document.documentElement.dataset.nativeShell = '1';
                       document.documentElement.dataset.pwaDisplayMode = 'standalone';
                       if (window.__floatNativeSplashInstalled) return;
                       window.__floatNativeSplashInstalled = true;
