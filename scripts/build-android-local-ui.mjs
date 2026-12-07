@@ -76,6 +76,9 @@ try {
   run("npm", ["run", "build"], {
     ...process.env,
     FLOAT_ANDROID_LOCAL_UI: "1",
+    // A standalone APK has no hosted account endpoint. Use the project's
+    // existing self-hosted local-user mode so the UI can boot without /api/auth/me.
+    NEXT_PUBLIC_SELF_HOSTED_MODE: "true",
   });
 
   const indexPath = path.join(outDir, "index.html");
