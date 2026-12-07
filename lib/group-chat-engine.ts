@@ -1269,7 +1269,7 @@ export async function previewGroupPromptRequestSnapshot(
             characterName: `群聊:${session.groupName || "群聊"}`,
             userName,
         });
-        const request = buildProviderRequest(config, preset, requestMessages, { tools: nativeBundle.definitions });
+        const request = buildProviderRequest(config, preset, requestMessages, { tools: nativeBundle.definitions, sessionId: session.id });
         return publishDebugPromptSnapshot({
             request,
             config,
@@ -1285,7 +1285,7 @@ export async function previewGroupPromptRequestSnapshot(
         });
     }
 
-    const request = buildProviderRequest(config, preset, requestMessages);
+    const request = buildProviderRequest(config, preset, requestMessages, { sessionId: session.id });
     return publishDebugPromptSnapshot({
         request,
         config,
