@@ -110,6 +110,28 @@ jobs:
       - name: Build APK with packaged local UI
         run: gradle -p android-shell -PfloatLocalUi=true assembleDebug
 
+      - name: Verify local UI JavaScript and CSS are inside the APK
+        run: |
+          APK="android-shell/app/build/outputs/apk/debug/app-debug.apk"
+          unzip -Z1 "$APK" > /tmp/float-apk-files.txt
+          grep -Eq '^assets/_next/static/css/[^/]+\.css
+      - name: Upload standalone local-UI APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: float-local-ui-debug
+          path: android-shell/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+ /tmp/float-apk-files.txt || { echo "::error::APK is missing Next.js CSS under assets/_next/static/css"; exit 1; }
+          grep -Eq '^assets/_next/static/chunks/[^/]+\.js
+      - name: Upload standalone local-UI APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: float-local-ui-debug
+          path: android-shell/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+ /tmp/float-apk-files.txt || { echo "::error::APK is missing Next.js JavaScript chunks under assets/_next/static/chunks"; exit 1; }
+          echo "Verified packaged Next.js CSS and JavaScript chunks."
+
       - name: Upload standalone local-UI APK
         uses: actions/upload-artifact@v4
         with:
