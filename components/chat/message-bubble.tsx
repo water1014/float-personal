@@ -1295,7 +1295,8 @@ function ImageBubble({
     const openPromptEditor = useCallback(() => {
         const latestHasRef = hasCharacterReferenceImage(characterId);
         setHasRef(latestHasRef);
-        setPromptDraft(d?.label?.trim() || "");
+        // 优先展示上次真正提交给生图服务的完整提示词，方便在原图基础上精修。
+        setPromptDraft(d?.imageGenerationPrompt?.trim() || d?.label?.trim() || "");
         setUseReferenceDraft(latestHasRef && d?.useReferenceImage === true);
         setRetryError("");
         setShowPromptEditor(true);
