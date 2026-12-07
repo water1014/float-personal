@@ -58,6 +58,9 @@ class PushService : Service() {
     private var msgSeq = 2
     private var notifId = 100
     private var shellSubRegistered = false
+    // Keep a short in-memory conversation preview so repeated messages from one
+    // character update a single heads-up thread instead of flooding the shade.
+    private val messageHistory = LinkedHashMap<String, MutableList<Pair<String, Long>>>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -347,17 +350,46 @@ class PushService : Service() {
     }
 
     private fun showMessageNotification(title: String, body: String) {
+        val now = System.currentTimeMillis()
+        val sender = android.app.Person.Builder().setName(title).build()
+        val history = synchronized(messageHistory) {
+            val messages = messageHistory.getOrPut(title) { mutableListOf() }
+            messages.add(body to now)
+            while (messages.size > 5) messages.removeAt(0)
+            messages.toList()
+        }
+        val style = NotificationCompat.MessagingStyle(sender)
+            .setConversationTitle(title)
+            .setGroupConversation(false)
+        history.forEach { (message, timestamp) ->
+            style.addMessage(message, timestamp, sender)
+        }
+
         val notification = NotificationCompat.Builder(this, CH_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setStyle(style)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(this, CH_MESSAGES)
+                    .setSmallIcon(R.drawable.ic_stat)
+                    .setContentTitle("小手机")
+                    .setContentText("收到一条新消息")
+                    .setAutoCancel(true)
+                    .build(),
+            )
             .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
             .setContentIntent(contentIntent())
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .build()
-        getSystemService(NotificationManager::class.java).notify(notifId++, notification)
-        if (notifId > 400) notifId = 100
+
+        // Stable per-character tag: new messages refresh that conversation's
+        // notification and MessagingStyle keeps the latest five previews together.
+        val tag = "float-message-" + title.hashCode()
+        getSystemService(NotificationManager::class.java).notify(tag, 200, notification)
     }
 
     private fun sleepSec(sec: Long) {
