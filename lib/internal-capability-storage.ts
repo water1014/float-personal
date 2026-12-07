@@ -43,11 +43,16 @@ const PHONE_FILE_READ_PARAMETER_SCHEMA = JSON.stringify({
 const PHONE_CONTROL_USAGE_GUIDE = [
     "你可以在用户明确要求时读取 TA 的真实 Android 手机信息。所有读取都只发生在 Float Android Shell 中，并且需要用户事先开启系统无障碍权限或选择授权文件夹。",
     "",
-    "安全边界：当前只开放读取，不要声称自己能点击、输入、滑动、启动应用、创建或修改手机文件。不要尝试读取未授权文件夹。",
+    "安全边界：读取动作可在用户主动启用后执行；所有点击、滑动、输入、系统操作和启动应用都必须逐次经用户确认后才执行。不要声称已执行尚未获批的动作。不要尝试读取未授权文件夹。",
     "",
     "动作：读取手机当前屏幕",
     "说明：读取当前前台窗口可访问的文字和控件信息，不是截图；密码字段会被跳过。",
     "示例：[执行动作:读取手机当前屏幕({})]",
+    "动作：点击手机控件。参数 x/y 为屏幕节点 bounds 中心坐标，target 填写控件文字供用户核对。示例：[执行动作:点击手机控件({\"x\":520,\"y\":880,\"target\":\"打开设置\"})]",
+    "动作：滑动手机屏幕。参数 x1/y1 为起点，x2/y2 为终点，durationMs 可选，description 说明目的。示例：[执行动作:滑动手机屏幕({\"x1\":500,\"y1\":1200,\"x2\":500,\"y2\":400,\"description\":\"向下滚动页面\"})]",
+    "动作：在手机上输入文字。参数 text 为要输入的文字，确认卡片会完整展示。示例：[执行动作:在手机上输入文字({\"text\":\"你好\"})]",
+    "动作：执行手机系统操作。action 只能是 back、home、recents、notifications、quick_settings。示例：[执行动作:执行手机系统操作({\"action\":\"back\"})]",
+    "动作：启动手机应用。packageName 是 Android 应用包名，appName 仅用于确认卡片展示。示例：[执行动作:启动手机应用({\"packageName\":\"com.android.settings\",\"appName\":\"系统设置\"})]",
     "",
     "动作：列出手机授权文件夹",
     "参数：documentId 可选；首次留空读取用户选定的根目录，之后可用目录 ID 进入子目录。",
@@ -57,6 +62,26 @@ const PHONE_CONTROL_USAGE_GUIDE = [
     "参数：documentId 必填，必须来自授权目录的列表结果。当前读取上限 20 MB，返回文本会截取以控制上下文长度。",
     "示例：[执行动作:读取手机文件({\"documentId\":\"从目录列表取得的 ID\"})]",
 ].join("\n");
+
+const PHONE_TAP_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: { x: { type: "integer" }, y: { type: "integer" }, target: { type: "string" } },
+    required: ["x", "y"],
+});
+const PHONE_SWIPE_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: { x1: { type: "integer" }, y1: { type: "integer" }, x2: { type: "integer" }, y2: { type: "integer" }, durationMs: { type: "integer" }, description: { type: "string" } },
+    required: ["x1", "y1", "x2", "y2"],
+});
+const PHONE_TYPE_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object", properties: { text: { type: "string" } }, required: ["text"],
+});
+const PHONE_GLOBAL_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object", properties: { action: { type: "string", enum: ["back", "home", "recents", "notifications", "quick_settings"] } }, required: ["action"],
+});
+const PHONE_LAUNCH_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object", properties: { packageName: { type: "string" }, appName: { type: "string" } }, required: ["packageName"],
+});
 
 const MEMORY_WRITE_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
@@ -1586,6 +1611,11 @@ const PHONE_CONTROL_SUBTOOLS: InternalToolDefinition[] = [
         description: "读取用户授权文件夹中的指定文件。documentId 必须来自该授权目录的列表结果。",
         parameterSchema: PHONE_FILE_READ_PARAMETER_SCHEMA,
     },
+    { name: "点击手机控件", description: "提出一次点击动作，必须等待用户在聊天确认卡片中批准后才执行。", parameterSchema: PHONE_TAP_PARAMETER_SCHEMA },
+    { name: "滑动手机屏幕", description: "提出一次屏幕滑动动作，必须等待用户批准后才执行。", parameterSchema: PHONE_SWIPE_PARAMETER_SCHEMA },
+    { name: "在手机上输入文字", description: "提出一次文字输入动作，确认卡片会展示完整文本，用户批准后才执行。", parameterSchema: PHONE_TYPE_PARAMETER_SCHEMA },
+    { name: "执行手机系统操作", description: "提出一次返回、主页、多任务、通知栏或快捷设置操作，必须等待用户批准。", parameterSchema: PHONE_GLOBAL_PARAMETER_SCHEMA },
+    { name: "启动手机应用", description: "提出启动指定 Android 应用的动作，必须等待用户批准。", parameterSchema: PHONE_LAUNCH_PARAMETER_SCHEMA },
 ];
 
 function ensureBuiltinInternalCapabilities(items: InternalCapabilityConfig[]): InternalCapabilityConfig[] {
