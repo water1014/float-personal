@@ -369,6 +369,9 @@ export function ApiSettings() {
                                                 onChange={(e) => updateConfig(config.id, { apiKey: e.target.value })}
                                                 placeholder="sk-..."
                                             />
+                                            {config.provider === "OpenCode Go" && (
+                                                <span className="menu-desc ml-1">Float 会自动附加每个聊天稳定的 x-opencode-session，并通过服务端发送客户端 User-Agent，无需手动填写请求头。</span>
+                                            )}
                                         </div>
 
                                         <div className="flex flex-col gap-1">
