@@ -34,6 +34,41 @@ const PHONE_FOLDER_LIST_PARAMETER_SCHEMA = JSON.stringify({
         documentId: { type: "string", description: "目录 ID；首次调用留空以查看用户授权的根目录" },
     },
 });
+const PHONE_SCHEDULE_RANGE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        startMs: { type: "integer", description: "查询起始时间，Unix 毫秒；默认过去 30 天" },
+        endMs: { type: "integer", description: "查询结束时间，Unix 毫秒；默认未来 180 天" },
+    },
+});
+const PHONE_SCHEDULE_WRITE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        description: { type: "string", maxLength: 4000 },
+        startMs: { type: "integer", description: "开始时间，Unix 毫秒" },
+        endMs: { type: "integer", description: "结束时间，Unix 毫秒" },
+        location: { type: "string", maxLength: 500 },
+    },
+    required: ["title", "startMs", "endMs"],
+});
+const PHONE_SCHEDULE_CHANGE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        eventId: { type: "integer", description: "必须来自最近一次系统日历查询的事件 ID" },
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        description: { type: "string", maxLength: 4000 },
+        startMs: { type: "integer" },
+        endMs: { type: "integer" },
+        location: { type: "string", maxLength: 500 },
+    },
+    required: ["eventId", "title", "startMs", "endMs"],
+});
+const PHONE_SCHEDULE_DELETE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: { eventId: { type: "integer", description: "必须来自系统日历查询的事件 ID" } },
+    required: ["eventId"],
+});
 const PHONE_FILE_READ_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
@@ -55,6 +90,16 @@ const PHONE_CONTROL_USAGE_GUIDE = [
     "动作：读取手机网络",
     "说明：读取当前网络类型、本机 IP、Wi-Fi 名称和信号强度。Android 可能因定位权限未开启而隐藏 Wi-Fi 名称。",
     "示例：[执行动作:读取手机网络({})]",
+    "动作：读取系统日历日程",
+    "说明：读取 Android 系统日历中的事件，时间戳使用 Unix 毫秒。首次使用需授权日历权限。",
+    "示例：[执行动作:读取系统日历日程({})]",
+    "动作：添加系统日历日程",
+    "说明：请求添加真实系统日历事件，并默认设置提前 10 分钟提醒。创建前会弹出用户确认卡片。",
+    "示例：[执行动作:添加系统日历日程({\"title\":\"会议\",\"startMs\":1800000000000,\"endMs\":1800003600000})]",
+    "动作：修改系统日历日程",
+    "说明：只能使用读取日程时返回的 eventId。修改前会弹出用户确认卡片。",
+    "动作：删除系统日历日程",
+    "说明：只能使用读取日程时返回的 eventId。删除前会弹出用户确认卡片。",
     "动作：读取手机声音状态",
     "说明：读取铃声模式、勿扰状态，以及媒体/铃声/通知/闹钟音量，不修改任何设置。",
     "示例：[执行动作:读取手机声音状态({})]",
@@ -1654,6 +1699,11 @@ export function findEnabledInternalSubToolDefinition(
 }
 
 const PHONE_CONTROL_SUBTOOLS: InternalToolDefinition[] = [
+    { name: "读取系统日历日程", description: "读取 Android 系统日历事件；首次需要授权日历访问权限。", parameterSchema: PHONE_SCHEDULE_RANGE_SCHEMA },
+    { name: "添加系统日历日程", description: "向手机系统日历添加事件，默认提前 10 分钟提醒，必须等待用户确认后才写入。", parameterSchema: PHONE_SCHEDULE_WRITE_SCHEMA },
+    { name: "修改系统日历日程", description: "修改系统日历事件，eventId 必须来自读取结果，必须等待用户确认。", parameterSchema: PHONE_SCHEDULE_CHANGE_SCHEMA },
+    { name: "删除系统日历日程", description: "删除系统日历事件，eventId 必须来自读取结果，必须等待用户确认。", parameterSchema: PHONE_SCHEDULE_DELETE_SCHEMA },
+
     { name: "读取手机设备信息", description: "读取本机品牌、型号和 Android 版本。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
     { name: "列出已安装应用", description: "列出手机上具有启动入口的应用名称与包名，不访问应用私有数据。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
     { name: "读取手机网络", description: "读取当前网络类型、Wi-Fi 名称/信号和本机 IP；Wi-Fi 名称可能需要定位权限。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
