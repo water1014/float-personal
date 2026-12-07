@@ -469,7 +469,7 @@ export function CloudServicesSetup({ onConfigChanged }: { onConfigChanged?: () =
                     它与 Vercel 的站点级 Supabase 配置相互独立；单机模式无需为了个人云关闭。
                 </p>
                 <p className="menu-desc !mt-2 leading-relaxed">
-                    Access Token 只在本次部署请求中使用，不会保存。项目 service_role 密钥会保存在本机应用数据中，
+                    Access Token 只在本次部署流程中临时使用，不会保存。项目 service_role 密钥会保存在本机应用数据中，
                     用于连接你自己的私有云，请像密码一样保管，不要在公共设备上配置或分享应用数据。
                 </p>
             </div>
