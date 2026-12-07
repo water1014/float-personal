@@ -33,6 +33,7 @@ type AndroidShellBridge = {
   globalAction?: (action: string) => boolean;
   launchApp?: (packageName: string) => boolean;
   openFolderPicker?: () => void;
+  clearSelectedFolder?: () => void;
   getSelectedFolderId?: () => string;
   getSelectedFolderName?: () => string;
   listFolder?: (documentId: string) => string;
@@ -140,3 +141,9 @@ export const writePhoneFile = (
 
 export const createPhoneFolder = (parentId: string, name: string): boolean =>
   window.AndroidShell?.createFolder?.(parentId, name) ?? false;
+
+export const revokePhoneFolder = (): boolean => {
+  if (!window.AndroidShell?.clearSelectedFolder) return false;
+  window.AndroidShell.clearSelectedFolder();
+  return true;
+};
