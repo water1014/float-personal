@@ -511,16 +511,18 @@ async function generateImageViaServer(params: {
 
 async function generateNovelAiDirect(params: {
   apiKey: string;
+  baseUrl: string;
   preset: NovelAiPreset;
   prompt: string;
   signal?: AbortSignal;
 }): Promise<ImageGenerationApiResponse> {
-  const { apiKey, preset, prompt, signal } = params;
+  const { apiKey, baseUrl, preset, prompt, signal } = params;
   throwIfAborted(signal);
 
   const { width, height } = getNovelAiResolution(preset.resolution);
 
-  const url = "https://image.novelai.net/ai/generate-image";
+  const origin = baseUrl.trim().replace(/\\/+$/, "") || "https://image.novelai.net";
+  const url = `${origin}/ai/generate-image`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
@@ -599,11 +601,13 @@ async function generateNovelAiDirect(params: {
 
 async function generateNovelAiViaServer(params: {
   apiKey: string;
+  baseUrl: string;
+  protocol: "native" | "openai-compatible";
   preset: NovelAiPreset;
   prompt: string;
   signal?: AbortSignal;
 }): Promise<ImageGenerationApiResponse> {
-  const { apiKey, preset, prompt, signal } = params;
+  const { apiKey, baseUrl, protocol, preset, prompt, signal } = params;
   throwIfAborted(signal);
 
   const controller = new AbortController();
@@ -620,6 +624,8 @@ async function generateNovelAiViaServer(params: {
       body: JSON.stringify({
         provider: "novelai",
         apiKey,
+        baseUrl,
+        novelaiProtocol: protocol,
         model: normalizeNovelAiModel(preset.model),
         prompt,
         size: resolution.value,
@@ -690,14 +696,20 @@ async function generateNovelAiViaServer(params: {
   }
 }
 
-export async function fetchNovelAiModels(apiKey: string): Promise<string[]> {
+export async function fetchNovelAiModels(
+  apiKey: string,
+  baseUrl = "https://image.novelai.net",
+  protocol: "native" | "openai-compatible" = "native",
+): Promise<string[]> {
   const token = apiKey.trim();
-  if (!token) throw new Error("请先填写 NovelAI API Token。");
+  if (!token) throw new Error("请先填写 API Key / Token。");
+  if (protocol === "openai-compatible") return [...NOVELAI_COMMON_MODELS];
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
-    const res = await fetch("https://image.novelai.net/user/data", {
+    const origin = baseUrl.trim().replace(/\\/+$/, "") || "https://image.novelai.net";
+    const res = await fetch(`${origin}/user/data`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
@@ -752,9 +764,11 @@ export async function generateImageFromConfiguredApi(params: {
     if (description) positiveParts.push(description);
     const fullPrompt = positiveParts.join(", ");
 
-    const data = settings.requestMode === "direct"
-      ? await generateNovelAiDirect({ apiKey: naiApiKey, preset: activePreset, prompt: fullPrompt, signal: params.signal })
-      : await generateNovelAiViaServer({ apiKey: naiApiKey, preset: activePreset, prompt: fullPrompt, signal: params.signal });
+    const naiBaseUrl = settings.novelai?.baseUrl?.trim() || "https://image.novelai.net";
+    const naiProtocol = settings.novelai?.protocol === "openai-compatible" ? "openai-compatible" : "native";
+    const data = settings.requestMode === "direct" && naiProtocol === "native"
+      ? await generateNovelAiDirect({ apiKey: naiApiKey, baseUrl: naiBaseUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal })
+      : await generateNovelAiViaServer({ apiKey: naiApiKey, baseUrl: naiBaseUrl, protocol: naiProtocol, preset: activePreset, prompt: fullPrompt, signal: params.signal });
 
     throwIfAborted(params.signal);
     const mimeType = data.mimeType || "image/png";
