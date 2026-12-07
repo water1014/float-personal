@@ -23,7 +23,7 @@ import {
 } from "./tool-storage";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
+import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHONE_CONTROL_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
 import { bridgeConnection, loadBridgeDataItems, loadBridgeShortcutActions, readAllBridgeStateSnapshots, readBridgeStateSnapshot } from "./reality-bridge/storage";
 import { createShortcutCommand, deliverShortcutCommand, waitForShortcutCommand } from "./shortcut-command-client";
 import { loadMemoryEntriesByType, saveMemoryEntry } from "./memory-storage";
@@ -74,6 +74,14 @@ import {
 import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { attachAbortSignal, isAbortError, throwIfAborted } from "./abort-utils";
+import {
+    isFloatAndroidShell,
+    isPhoneControlEnabled,
+    readPhoneScreen,
+    getPhoneFolder,
+    listPhoneFolder,
+    readPhoneFileBase64,
+} from "./android-device";
 import {
     deleteShortcutCommandMediaUrl,
     registerShortcutCommandMediaCleanup,
@@ -787,6 +795,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isMusicControlToolName(call.name)) return executeMusicControlTool(call, context);
     if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);
     if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
+    if (isPhoneControlToolName(call.name)) return executePhoneControlTool(call);
     if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
     if (call.name === "发送文件") return executeSendFileTool(call);
     if (call.name === "角色电脑") return executeAgentComputerTool(call, context);
@@ -1086,6 +1095,92 @@ function stringArrayArg(args: Record<string, unknown>, key: string): string[] | 
     if (!Array.isArray(value)) return undefined;
     const items = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
     return items.length > 0 ? items : undefined;
+}
+
+function isPhoneControlToolName(name: string): boolean {
+    return name === "读取手机当前屏幕"
+        || name === "列出手机授权文件夹"
+        || name === "读取手机文件";
+}
+
+function executePhoneControlTool(call: ToolCall): ToolResult {
+    const capability = getInternalCapability(PHONE_CONTROL_CAPABILITY_ID);
+    if (!capability || !capability.enabled || capability.mode === "off") {
+        return { name: call.name, success: false, error: "手机本体读取能力未启用（请在工具箱的内置能力中主动开启）" };
+    }
+    if (!isFloatAndroidShell()) {
+        return { name: call.name, success: false, error: "当前环境不是 Float Android Shell，无法访问真实手机" };
+    }
+
+    try {
+        if (call.name === "读取手机当前屏幕") {
+            if (!isPhoneControlEnabled()) {
+                return { name: call.name, success: false, error: "Android 无障碍服务尚未授权。请先在手机本体连接设置中开启，然后重试。" };
+            }
+            const snapshot = readPhoneScreen();
+            if (!snapshot.available) {
+                return { name: call.name, success: false, error: `读取屏幕失败：${snapshot.reason}` };
+            }
+            const nodes = snapshot.nodes.slice(0, 180).map(node => ({
+                text: node.text,
+                description: node.description,
+                className: node.className,
+                clickable: node.clickable,
+                editable: node.editable,
+                scrollable: node.scrollable,
+                bounds: node.bounds,
+            }));
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify({ packageName: snapshot.packageName, window: snapshot.window, nodes }, null, 2).slice(0, 12000),
+                userNotice: "已读取当前手机屏幕",
+            };
+        }
+
+        if (call.name === "列出手机授权文件夹") {
+            const root = getPhoneFolder();
+            if (!root) {
+                return { name: call.name, success: false, error: "还没有授权文件夹。请先在 Float 设置 → 手机本体连接 → 手机文件夹中选择一个目录。" };
+            }
+            const requestedId = optionalStringArg(call.args, "documentId")?.trim();
+            const listing = listPhoneFolder(requestedId || root.id);
+            if (!listing.ok) {
+                return { name: call.name, success: false, error: `读取授权目录失败：${listing.error}` };
+            }
+            const items = listing.items.map(item => ({
+                id: item.id,
+                name: item.name,
+                type: item.isDirectory ? "folder" : item.mimeType,
+                size: item.size,
+                modified: item.modified,
+            }));
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify({ authorizedFolder: root.name, parentId: listing.parentId, items }, null, 2).slice(0, 12000),
+                userNotice: "已读取授权文件夹列表",
+            };
+        }
+
+        const documentId = requiredStringArg(call.args, "documentId");
+        const base64 = readPhoneFileBase64(documentId);
+        if (!base64) {
+            return { name: call.name, success: false, error: "文件读取失败。请确认 documentId 来自当前授权目录，且文件不超过 20 MB。" };
+        }
+        const binary = atob(base64);
+        const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+        const content = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+        return {
+            name: call.name,
+            success: true,
+            data: content.slice(0, 12000) + (content.length > 12000 ? "\\n…（内容已截断，原文件未修改）" : ""),
+            userNotice: "已读取手机文件",
+        };
+    } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { name: call.name, success: false, error: message };
+    }
 }
 
 async function executeLocalDataTool(call: ToolCall): Promise<ToolResult> {
