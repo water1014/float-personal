@@ -24,6 +24,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewAssetLoader
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,14 +42,24 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         val SITE_URL: String = BuildConfig.SITE_URL
-        const val VERSION = "1.0.0"
+        const val VERSION = "1.1.0"
         const val EXTRA_OPEN_URL = "open_url"
+        const val LOCAL_ORIGIN = "https://appassets.androidplatform.net"
+        const val LOCAL_START_URL = "$LOCAL_ORIGIN/index.html"
     }
 
     private lateinit var webView: WebView
+    private lateinit var assetLoader: WebViewAssetLoader
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
+    private val startUrl: String
+        get() = if (BuildConfig.LOCAL_UI) LOCAL_START_URL else SITE_URL
+
     private fun isSiteOrigin(uri: Uri): Boolean {
+        if (BuildConfig.LOCAL_UI) {
+            return uri.scheme.equals("https", ignoreCase = true)
+                && uri.host.equals("appassets.androidplatform.net", ignoreCase = true)
+        }
         val site = Uri.parse(SITE_URL)
         return uri.scheme.equals("https", ignoreCase = true)
             && uri.host.equals(site.host, ignoreCase = true)
@@ -126,6 +137,11 @@ class MainActivity : AppCompatActivity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
 
         webView = WebView(this)
+        if (BuildConfig.LOCAL_UI) {
+            assetLoader = WebViewAssetLoader.Builder()
+                .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
+                .build()
+        }
         setContentView(webView)
         webView.settings.apply {
             javaScriptEnabled = true
@@ -140,6 +156,13 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(ShellBridge(), "AndroidShell")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                if (BuildConfig.LOCAL_UI) {
+                    assetLoader.shouldInterceptRequest(request.url)?.let { return it }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 val scheme = url.scheme ?: return false
@@ -256,7 +279,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        webView.loadUrl(consumeOpenUrl(intent) ?: SITE_URL)
+        webView.loadUrl(consumeOpenUrl(intent) ?: startUrl)
         ensurePushService()
     }
 
@@ -275,6 +298,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensurePushService() {
+        // The local-first UI prototype deliberately does not start the hosted-site
+        // push channel until its API transport is migrated and configured.
+        if (BuildConfig.LOCAL_UI) return
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
