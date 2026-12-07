@@ -10,7 +10,6 @@ import android.util.Base64
 import android.view.Display
 import java.io.ByteArrayOutputStream
 import android.graphics.Rect
-import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
