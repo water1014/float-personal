@@ -69,6 +69,35 @@ const PHONE_SCHEDULE_DELETE_SCHEMA = JSON.stringify({
     properties: { eventId: { type: "integer", description: "必须来自系统日历查询的事件 ID" } },
     required: ["eventId"],
 });
+
+const PHONE_ALARM_ADD_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        label: { type: "string", minLength: 1, maxLength: 100, description: "闹钟名称" },
+        hour: { type: "integer", minimum: 0, maximum: 23, description: "24 小时制小时" },
+        minute: { type: "integer", minimum: 0, maximum: 59, description: "分钟" },
+        repeatDays: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 }, description: "重复星期，1=周一，7=周日；空数组表示仅一次" },
+    },
+    required: ["label", "hour", "minute"],
+});
+const PHONE_ALARM_CHANGE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        id: { type: "string", description: "必须来自最近一次读取闹钟的 id" },
+        label: { type: "string", minLength: 1, maxLength: 100 },
+        hour: { type: "integer", minimum: 0, maximum: 23 },
+        minute: { type: "integer", minimum: 0, maximum: 59 },
+        repeatDays: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 } },
+        enabled: { type: "boolean" },
+    },
+    required: ["id", "label", "hour", "minute"],
+});
+const PHONE_ALARM_DELETE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: { id: { type: "string", description: "必须来自读取手机闹钟的结果" } },
+    required: ["id"],
+});
+
 const PHONE_FILE_READ_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
@@ -90,6 +119,16 @@ const PHONE_CONTROL_USAGE_GUIDE = [
     "动作：读取手机网络",
     "说明：读取当前网络类型、本机 IP、Wi-Fi 名称和信号强度。Android 可能因定位权限未开启而隐藏 Wi-Fi 名称。",
     "示例：[执行动作:读取手机网络({})]",
+    "动作：读取手机闹钟",
+    "说明：读取 Float 在本机保存的闹钟列表及精确闹钟权限状态。",
+    "示例：[执行动作:读取手机闹钟({})]",
+    "动作：添加手机闹钟",
+    "说明：在本机创建真实 Android 闹钟，hour 为 0-23，minute 为 0-59，repeatDays 使用 1=周一到 7=周日，空数组表示仅一次。响铃会持续播放，通知可稍后 5 分钟或关闭。创建前必须经过用户确认。",
+    "示例：[执行动作:添加手机闹钟({\"label\":\"起床\",\"hour\":7,\"minute\":30,\"repeatDays\":[1,2,3,4,5]})]",
+    "动作：修改手机闹钟",
+    "说明：只能使用读取列表返回的 id；修改前必须经过用户确认。",
+    "动作：删除手机闹钟",
+    "说明：只能使用读取列表返回的 id；删除前必须经过用户确认。",
     "动作：读取系统日历日程",
     "说明：读取 Android 系统日历中的事件，时间戳使用 Unix 毫秒。首次使用需授权日历权限。",
     "示例：[执行动作:读取系统日历日程({})]",
@@ -1703,6 +1742,10 @@ const PHONE_CONTROL_SUBTOOLS: InternalToolDefinition[] = [
     { name: "添加系统日历日程", description: "向手机系统日历添加事件，默认提前 10 分钟提醒，必须等待用户确认后才写入。", parameterSchema: PHONE_SCHEDULE_WRITE_SCHEMA },
     { name: "修改系统日历日程", description: "修改系统日历事件，eventId 必须来自读取结果，必须等待用户确认。", parameterSchema: PHONE_SCHEDULE_CHANGE_SCHEMA },
     { name: "删除系统日历日程", description: "删除系统日历事件，eventId 必须来自读取结果，必须等待用户确认。", parameterSchema: PHONE_SCHEDULE_DELETE_SCHEMA },
+    { name: "读取手机闹钟", description: "读取 Float 在本机保存并由 Android AlarmManager 调度的闹钟。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "添加手机闹钟", description: "创建本机闹钟，支持重复星期。操作前必须等待用户确认；首次可能需要允许 Float 设置精确闹钟。", parameterSchema: PHONE_ALARM_ADD_SCHEMA },
+    { name: "修改手机闹钟", description: "修改本机闹钟的名称、时间、重复星期或启用状态，必须等待用户确认。id 必须来自读取结果。", parameterSchema: PHONE_ALARM_CHANGE_SCHEMA },
+    { name: "删除手机闹钟", description: "删除本机闹钟，必须等待用户确认。id 必须来自读取结果。", parameterSchema: PHONE_ALARM_DELETE_SCHEMA },
 
     { name: "读取手机设备信息", description: "读取本机品牌、型号和 Android 版本。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
     { name: "列出已安装应用", description: "列出手机上具有启动入口的应用名称与包名，不访问应用私有数据。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
