@@ -274,7 +274,22 @@ class PushService : Service() {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (!targetUrl.isNullOrBlank()) {
-            intent.putExtra(MainActivity.EXTRA_OPEN_URL, targetUrl)
+            val destination = if (targetUrl.startsWith("/")) {
+                if (BuildConfig.LOCAL_UI) {
+                    // The APK contains a single exported page. Preserve query/hash
+                    // state, but never try to load a hosted route from appassets.
+                    MainActivity.LOCAL_START_URL +
+                        targetUrl.substringAfter("?", "").takeIf { targetUrl.contains("?") }?.let { "?$it" }.orEmpty() +
+                        targetUrl.substringAfter("#", "").takeIf { targetUrl.contains("#") }?.let { "#$it" }.orEmpty()
+                } else {
+                    MainActivity.SITE_URL.trimEnd('/') + targetUrl
+                }
+            } else {
+                ""
+            }
+            if (destination.isNotBlank()) {
+                intent.putExtra(MainActivity.EXTRA_OPEN_URL, destination)
+            }
         }
         return PendingIntent.getActivity(
             this,
