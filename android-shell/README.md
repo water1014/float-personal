@@ -109,3 +109,21 @@ android-shell/
 - `supabase/functions/push-generate/index.ts` 需要是包含 shellpush 广播的最新版
   （改动后需重新部署边缘函数）。
 - Realtime 广播用 service key 直接调 HTTP API，无需额外建表或改配置。
+
+## 手机本体控制（可选，需用户主动授权）
+
+设置 → Connections → **手机本体控制** 可进入能力面板。此功能只在 Android 壳内可用：
+
+1. 点「前往开启无障碍服务」，由 Android 打开系统无障碍设置。
+2. 用户自行选择并开启「Float 手机操作服务」；Float 不会自行打开或绕过系统授权。
+3. 返回 Float 后刷新状态，即可读取当前窗口的可访问文字，并使用返回、主页、多任务、通知栏和快捷设置等系统动作。
+
+当前原生桥接能力：
+
+- `isAccessibilityEnabled()` / `openAccessibilitySettings()`：检查授权状态、打开系统设置。
+- `getScreenSnapshot()`：读取当前窗口可访问的控件文本、描述、包名、控件类型和屏幕坐标；跳过密码字段，最多返回 300 个节点。
+- `tap(x, y)` / `swipe(...)` / `typeText(text)`：执行点击、滑动和向当前焦点输入框写入文字。
+- `globalAction(action)`：返回、主页、多任务、通知栏、快捷设置、锁屏。
+- `launchApp(packageName)`：启动已安装应用，不读取其私有数据库或沙箱文件。
+
+注意：无障碍服务是高权限能力。屏幕文字可能包含私人消息；不要把读取结果发送给不可信服务。Android 的系统开关可以随时关闭此服务。当前版本提供的是基础原生桥和设置面板，尚未把所有文件、联系人、相册、日历权限接入，也尚未实现屏幕图像采集（MediaProjection）。网页端的普通浏览器不会获得这些能力。
