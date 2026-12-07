@@ -1,3 +1,4 @@
+import { getFloatPushServerUrl } from "./android-device";
 import {
   isCloudBackupConfigured,
   loadCloudBackupConfig,
@@ -272,7 +273,9 @@ export async function deployPersonalPushCloud(accessToken: string): Promise<Pers
 
   let response: Response;
   try {
-    response = await fetch("/api/push/deploy-personal", {
+    const serverBase = getFloatPushServerUrl();
+    const endpoint = serverBase ? `${serverBase}/api/push/deploy-personal` : "/api/push/deploy-personal";
+    response = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ projectRef, token, gatewayCode, generateCode, resultCode, bridgeCode, screenChatCode, schemaSql }),
