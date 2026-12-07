@@ -435,10 +435,11 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun requestUsageAccess(): Boolean {
-            return runCatching {
-                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                true
-            }.getOrDefault(false)
+            runOnUiThread {
+                runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                    .onFailure { Toast.makeText(this@MainActivity, "无法打开使用情况访问设置", Toast.LENGTH_SHORT).show() }
+            }
+            return true
         }
 
         /** Returns per-app foreground time for the requested recent number of days (1..30). */
