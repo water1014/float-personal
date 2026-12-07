@@ -1111,7 +1111,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   );
   const [savedTheme, setSavedTheme] = useState<ThemeProfile>(() => initialThemeProfile ?? readInitialThemeProfile());
   const [draftTheme, setDraftTheme] = useState<ThemeProfile>(() => initialThemeProfile ?? readInitialThemeProfile());
-  useEffect(() => {
+  // Keep the native back bridge in sync before the browser paints the newly opened app.
+  // A passive effect leaves a small window where an immediate edge-back can see stale state.
+  useLayoutEffect(() => {
     activeAppRef.current = activeApp;
   }, [activeApp]);
   // Listen for theme CSS updates from 小卷
