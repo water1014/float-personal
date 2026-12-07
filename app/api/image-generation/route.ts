@@ -187,7 +187,7 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
     if (!apiKey) return { status: 400, body: { error: "缺少 NovelAI API Token" } };
     if (!prompt) return { status: 400, body: { error: "缺少提示词" } };
     if (prompt.length > 60_000) return { status: 400, body: { error: "NovelAI 提示词过长" } };
-    if (model.length > 128 || /[\\s\\u0000-\\u001f]/.test(model)
+    if (model.length > 128 || /[\s\u0000-\u001f]/.test(model)
       || (input.novelaiProtocol !== "openai-compatible" && !isValidNovelAiModel(model))) {
       return { status: 400, body: { error: "NovelAI / 代理模型名格式无效" } };
     }
