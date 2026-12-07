@@ -67,7 +67,7 @@ export function PhoneControlSettings() {
     setFileError("");
     setFolderId(id);
     setFiles(result.items);
-  }, [folderId]);
+  }, []);
 
   useEffect(() => {
     if (!inShell) return;
