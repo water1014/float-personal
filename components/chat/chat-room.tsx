@@ -592,6 +592,7 @@ function PhoneActionRequestCard({
             </div>
             <div className="rounded-xl bg-[var(--c-input)]/70 px-3 py-2">
                 <p className="text-sm font-medium">{labels[actionName] || actionName}</p>
+                {args.expectedPackageName ? <p className="mt-1 text-[11px] opacity-55 break-all">当前目标应用：{String(args.expectedPackageName)}</p> : null}
                 {actionName === "点击手机控件" ? (
                     <p className="mt-1 text-sm whitespace-pre-wrap">{String(args.target || "指定位置")} · 坐标 {String(args.x)}, {String(args.y)}</p>
                 ) : actionName === "滑动手机屏幕" ? (
