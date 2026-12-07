@@ -359,7 +359,7 @@ class PushService : Service() {
 
     private fun showMessageNotification(title: String, body: String, targetUrl: String) {
         val now = System.currentTimeMillis()
-        val sender = android.app.Person.Builder().setName(title).build()
+        val sender = androidx.core.app.Person.Builder().setName(title).build()
         val history = synchronized(messageHistory) {
             val messages = messageHistory.getOrPut(title) { mutableListOf() }
             messages.add(body to now)
