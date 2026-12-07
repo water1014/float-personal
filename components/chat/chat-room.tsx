@@ -3149,10 +3149,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 memoryRequestStatus: "pending",
             });
         }
-        const phonePending = results.find(result => result.pendingApproval && result.pendingPhoneAction);
-        if (phonePending?.pendingPhoneAction) {
+        for (const phonePending of results.filter(result => result.pendingApproval && result.pendingPhoneAction)) {
             throwIfGenerationStopped(guard);
             const request = phonePending.pendingPhoneAction;
+            if (!request) continue;
             appendTransientMessage("system", `请求确认手机操作：${request.actionName}`, "phone_action_request", {
                 phoneActionName: request.actionName,
                 phoneActionArgs: JSON.stringify(request.args),
