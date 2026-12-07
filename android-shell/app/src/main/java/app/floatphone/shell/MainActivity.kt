@@ -3,6 +3,7 @@ package app.floatphone.shell
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,7 +11,9 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -129,6 +132,44 @@ class MainActivity : AppCompatActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, url)); true
                 }.getOrDefault(true)
             }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                val pageUri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+                if (!isSiteOrigin(pageUri)) return
+                // WebView 的 DownloadListener 不会可靠处理 blob/data URL。
+                // 在站内页面捕获这类下载，交给原生桥写入系统下载目录。
+                view.evaluateJavascript("""
+                    (function () {
+                      if (window.__floatNativeDownloadInstalled) return;
+                      window.__floatNativeDownloadInstalled = true;
+                      document.addEventListener('click', function (event) {
+                        var link = event.target && event.target.closest ? event.target.closest('a[download]') : null;
+                        if (!link) return;
+                        var href = link.href || '';
+                        if (!href.startsWith('blob:') && !href.startsWith('data:')) return;
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        var filename = link.getAttribute('download') || 'Float-export';
+                        fetch(href).then(function (response) { return response.blob(); })
+                          .then(function (blob) {
+                            var reader = new FileReader();
+                            reader.onloadend = function () {
+                              var result = String(reader.result || '');
+                              var comma = result.indexOf(',');
+                              if (comma < 0 || !window.AndroidShell) {
+                                alert('文件读取失败，请重试');
+                                return;
+                              }
+                              var ok = window.AndroidShell.saveFile(result.substring(comma + 1), filename, blob.type || 'application/octet-stream');
+                              if (!ok) alert('文件保存失败，请检查存储空间后重试');
+                            };
+                            reader.readAsDataURL(blob);
+                          }).catch(function () { alert('文件导出失败，请重试'); });
+                      }, true);
+                    })();
+                """.trimIndent(), null)
+            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
@@ -229,6 +270,49 @@ class MainActivity : AppCompatActivity() {
     inner class ShellBridge {
         @JavascriptInterface
         fun getVersion(): String = VERSION
+
+        /** 将网页生成的 blob/data 文件保存到系统下载目录。单文件上限 40 MB。 */
+        @JavascriptInterface
+        fun saveFile(base64Data: String, requestedName: String, requestedMimeType: String): Boolean {
+            return try {
+                if (base64Data.length > 56 * 1024 * 1024) return false
+                val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+                if (bytes.isEmpty() || bytes.size > 40 * 1024 * 1024) return false
+                val safeName = requestedName
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\\\')
+                    .replace(Regex("[^A-Za-z0-9._一-龥-]"), "_")
+                    .take(120)
+                    .ifBlank { "Float-export" }
+                val mimeType = requestedMimeType.takeIf { it.matches(Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")) }
+                    ?: "application/octet-stream"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Float")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return false
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: run { contentResolver.delete(uri, null, null); return false }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                } else {
+                    val directory = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return false
+                    if (!directory.exists()) directory.mkdirs()
+                    java.io.File(directory, safeName).writeBytes(bytes)
+                }
+                runOnUiThread {
+                    Toast.makeText(this, "文件已保存到下载/Float", Toast.LENGTH_LONG).show()
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         /** 打开本应用的系统设置页（引导用户关电池限制、开自启动）。 */
         @JavascriptInterface
