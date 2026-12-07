@@ -78,7 +78,7 @@ import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { pushApiLog } from "./api-log-store";
 export { getApiLogs, clearApiLogs, type DebugInfo } from "./api-log-store";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
-import { getInternalCapability, getInternalCapabilitySubToolDefinitions } from "./internal-capability-storage";
+import { getInternalCapability, getInternalCapabilitySubToolDefinitions, SEND_FILE_CAPABILITY_ID } from "./internal-capability-storage";
 import { isMediaStoreRef, loadMediaBlob } from "./media-cache-storage";
 import {
     DEFAULT_CHAT_BILINGUAL_PROMPT,
@@ -1577,6 +1577,7 @@ export function isNativeSingleTool(tool: EnabledTool): boolean {
     if (tool.source === "composite") return true;
     if (tool.source === "custom_app") return true;
     if (tool.source === "internal") {
+        if (tool.sourceId === SEND_FILE_CAPABILITY_ID) return true;
         const capability = getInternalCapability(tool.sourceId);
         const subTools = capability ? getInternalCapabilitySubToolDefinitions(capability) : [];
         return subTools.length === 0;
