@@ -1,0 +1,64 @@
+import { kvGet, kvSet, registerKvMigration } from "./kv-db";
+
+export type ImageGallerySource = "generated" | "user-sent" | "character-sent";
+
+export type ImageGalleryItem = {
+  id: string;
+  mediaRef: string;
+  source: ImageGallerySource;
+  createdAt: number;
+  characterId?: string;
+  characterName?: string;
+  sessionId?: string;
+  prompt?: string;
+  fileName?: string;
+};
+
+const STORAGE_KEY = "float_image_gallery_v1";
+registerKvMigration(STORAGE_KEY);
+
+function readItems(): ImageGalleryItem[] {
+  try {
+    const raw = kvGet(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is ImageGalleryItem =>
+      Boolean(item && typeof item === "object" &&
+        typeof (item as ImageGalleryItem).id === "string" &&
+        typeof (item as ImageGalleryItem).mediaRef === "string" &&
+        ["generated", "user-sent", "character-sent"].includes((item as ImageGalleryItem).source)
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeItems(items: ImageGalleryItem[]): void {
+  kvSet(STORAGE_KEY, JSON.stringify(items));
+}
+
+export function listImageGalleryItems(source?: ImageGallerySource): ImageGalleryItem[] {
+  const items = readItems();
+  return (source ? items.filter(item => item.source === source) : items)
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export function addImageGalleryItem(input: Omit<ImageGalleryItem, "id" | "createdAt"> & { createdAt?: number }): ImageGalleryItem {
+  const items = readItems();
+  // Avoid duplicate entries when the same message is re-processed.
+  const existing = items.find(item => item.mediaRef === input.mediaRef && item.source === input.source && item.sessionId === input.sessionId);
+  if (existing) return existing;
+  const item: ImageGalleryItem = {
+    ...input,
+    id: `gallery_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: input.createdAt ?? Date.now(),
+  };
+  writeItems([item, ...items]);
+  return item;
+}
+
+export function removeImageGalleryItem(id: string): void {
+  writeItems(readItems().filter(item => item.id !== id));
+}
