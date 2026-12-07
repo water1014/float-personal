@@ -621,6 +621,10 @@ class MainActivity : AppCompatActivity() {
             val safeId = requestId.take(80)
             nativeHttpCalls.remove(safeId)?.cancel()
         }
+        /** HTTPS backend used by this APK for server-only deployment endpoints. */
+        @JavascriptInterface
+        fun getPushServerUrl(): String = BuildConfig.PUSH_SERVER_URL
+
         @JavascriptInterface
         fun getVersion(): String = VERSION
 
