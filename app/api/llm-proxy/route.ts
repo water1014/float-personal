@@ -101,7 +101,7 @@ export async function POST(request: Request) {
         }
         if (typeof incomingHeaders["x-opencode-session"] === "string") {
             const sessionId = incomingHeaders["x-opencode-session"].trim();
-            if (sessionId && sessionId.length <= 200 && !/[\\r\\n]/.test(sessionId)) {
+            if (sessionId && sessionId.length <= 200 && !/[\r\n]/.test(sessionId)) {
                 headers.set("x-opencode-session", sessionId);
             }
         }
