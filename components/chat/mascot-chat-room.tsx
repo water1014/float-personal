@@ -64,12 +64,44 @@ function isLikelyImageFile(file: File): boolean {
     return file.type.startsWith("image/") || IMAGE_FILE_EXT_RE.test(file.name) || !file.type;
 }
 
-function fileToDataUrl(file: Blob): Promise<string> {
+async function fileToDataUrl(file: Blob): Promise<string> {
+    if (file.size > 20 * 1024 * 1024) {
+        throw new Error("单张图片不能超过 20 MB");
+    }
+
+    // 小卷独立聊天此前直接把相机原图转成 Base64，手机拍摄的大图容易
+    // 让请求体膨胀到模型/网关限制之外。统一缩放并压缩为 JPEG 后再入历史。
+    let imageBlob: Blob = file;
+    if (typeof createImageBitmap === "function") {
+        const bitmap = await createImageBitmap(file);
+        try {
+            const maxEdge = 2048;
+            const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+            const width = Math.max(1, Math.round(bitmap.width * scale));
+            const height = Math.max(1, Math.round(bitmap.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const context = canvas.getContext("2d");
+            if (!context) throw new Error("无法处理图片，请换一张图片重试");
+            context.drawImage(bitmap, 0, 0, width, height);
+            const compressed = await new Promise<Blob>((resolve, reject) => {
+                canvas.toBlob((blob) => {
+                    if (blob) resolve(blob);
+                    else reject(new Error("图片压缩失败"));
+                }, "image/jpeg", 0.82);
+            });
+            imageBlob = compressed;
+        } finally {
+            bitmap.close();
+        }
+    }
+
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onerror = () => reject(new Error("图片读取失败"));
         reader.onload = () => resolve(String(reader.result || ""));
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(imageBlob);
     });
 }
 
@@ -649,19 +681,29 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
         if (!files || files.length === 0) return;
         const refs: string[] = [];
         const previews: Record<string, string> = {};
+        const failures: string[] = [];
         for (const file of Array.from(files)) {
-            if (!isLikelyImageFile(file)) continue;
+            if (!isLikelyImageFile(file)) {
+                failures.push(`${file.name}：不是可识别的图片`);
+                continue;
+            }
             try {
                 const ref = await fileToDataUrl(file);
                 refs.push(ref);
                 previews[ref] = ref;
             } catch (error) {
                 console.warn("[MascotChatRoom] image read failed:", error);
+                failures.push(`${file.name}：${error instanceof Error ? error.message : "读取失败"}`);
             }
         }
         if (refs.length > 0) {
             setImagePreviewCache((prev) => ({ ...prev, ...previews }));
             setPendingImages((prev) => [...prev, ...refs].slice(0, 4));
+        }
+        if (failures.length > 0) {
+            window.dispatchEvent(new CustomEvent("global-notice", {
+                detail: failures.slice(0, 2).join("；"),
+            }));
         }
     }, []);
 
