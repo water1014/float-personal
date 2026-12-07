@@ -5,6 +5,7 @@ export type ImageGallerySource = "generated" | "user-sent" | "character-sent";
 export type ImageGalleryItem = {
   id: string;
   mediaRef: string;
+  messageId?: string;
   source: ImageGallerySource;
   createdAt: number;
   characterId?: string;
@@ -48,7 +49,7 @@ export function listImageGalleryItems(source?: ImageGallerySource): ImageGallery
 export function addImageGalleryItem(input: Omit<ImageGalleryItem, "id" | "createdAt"> & { createdAt?: number }): ImageGalleryItem {
   const items = readItems();
   // Avoid duplicate entries when the same message is re-processed.
-  const existing = items.find(item => item.mediaRef === input.mediaRef && item.source === input.source);
+  const existing = items.find(item => (input.messageId && item.messageId === input.messageId) || (item.mediaRef === input.mediaRef && item.source === input.source));
   if (existing) {
     const merged = { ...existing, ...input, id: existing.id, createdAt: existing.createdAt };
     writeItems(items.map(item => item.id === existing.id ? merged : item));
