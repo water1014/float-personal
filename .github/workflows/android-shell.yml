@@ -12,7 +12,7 @@ on:
     paths: ["android-shell/**", "app/**", "components/**", "lib/**", "styles/**", "public/**", "scripts/build-android-local-ui.mjs", "next.config.mjs", "package.json", "package-lock.json", ".github/workflows/android-shell.yml"]
   push:
     branches: [main, feature/novelai-proxy-adapters]
-    paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
+    paths: ["android-shell/**", "app/**", "components/**", "lib/**", "styles/**", "public/**", "scripts/build-android-local-ui.mjs", "next.config.mjs", "package.json", "package-lock.json", ".github/workflows/android-shell.yml"]
 
 jobs:
   build:
