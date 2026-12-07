@@ -511,37 +511,47 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                        response.use { result ->
-                            sendNativeHttpEvent(JSONObject()
-                                .put("requestId", safeId)
-                                .put("type", "headers")
-                                .put("status", result.code)
-                                .put("statusText", result.message)
-                                .put("contentType", result.header("Content-Type", "")))
+                        try {
+                            response.use { result ->
+                                sendNativeHttpEvent(JSONObject()
+                                    .put("requestId", safeId)
+                                    .put("type", "headers")
+                                    .put("status", result.code)
+                                    .put("statusText", result.message)
+                                    .put("contentType", result.header("Content-Type", "")))
 
-                            val input = result.body?.byteStream()
-                            if (input != null) {
-                                input.use { stream ->
-                                    val buffer = ByteArray(8192)
-                                    while (true) {
-                                        if (call.isCanceled()) break
-                                        val count = stream.read(buffer)
-                                        if (count < 0) break
-                                        val chunk = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
-                                        sendNativeHttpEvent(JSONObject()
-                                            .put("requestId", safeId)
-                                            .put("type", "chunk")
-                                            .put("data", chunk))
+                                val input = result.body?.byteStream()
+                                if (input != null) {
+                                    input.use { stream ->
+                                        val buffer = ByteArray(8192)
+                                        while (true) {
+                                            if (call.isCanceled()) break
+                                            val count = stream.read(buffer)
+                                            if (count < 0) break
+                                            val chunk = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
+                                            sendNativeHttpEvent(JSONObject()
+                                                .put("requestId", safeId)
+                                                .put("type", "chunk")
+                                                .put("data", chunk))
+                                        }
                                     }
                                 }
+                                if (!call.isCanceled()) {
+                                    sendNativeHttpEvent(JSONObject()
+                                        .put("requestId", safeId)
+                                        .put("type", "done"))
+                                }
                             }
+                        } catch (error: Exception) {
                             if (!call.isCanceled()) {
                                 sendNativeHttpEvent(JSONObject()
                                     .put("requestId", safeId)
-                                    .put("type", "done"))
+                                    .put("type", "error")
+                                    .put("error", error.message ?: "读取响应数据失败"))
                             }
+                        } finally {
+                            nativeHttpCalls.remove(safeId)
                         }
-                        nativeHttpCalls.remove(safeId)
                     }
                 })
                 true
