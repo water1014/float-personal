@@ -12,7 +12,7 @@ import type { LlmRequestPayload } from "./llm-provider-adapter";
  * remote; the Float interface and its assets remain packaged inside the APK.
  */
 export function getOpenCodeProxyUrl(): string {
-    const configuredOrigin = (process.env.NEXT_PUBLIC_OPENCODE_PROXY_ORIGIN || "").trim().replace(/\/+$/, "");
+    const configuredOrigin = (process.env.NEXT_PUBLIC_OPENCODE_PROXY_ORIGIN || "https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app").trim().replace(/\/+$/, "");
     return `${configuredOrigin}/api/llm-proxy`;
 }
 
