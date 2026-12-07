@@ -81,6 +81,12 @@ import {
     getPhoneFolder,
     listPhoneFolder,
     readPhoneFileBase64,
+    tapPhoneScreen,
+    swipePhoneScreen,
+    typeIntoPhone,
+    performPhoneAction,
+    openPhoneApp,
+    type PhoneGlobalAction,
 } from "./android-device";
 import {
     deleteShortcutCommandMediaUrl,
@@ -88,6 +94,12 @@ import {
 } from "./shortcut-command-media-client";
 
 // ── Types ─────────────────────────────────────
+
+export type PhoneActionRequest = {
+    capabilityId: typeof PHONE_CONTROL_CAPABILITY_ID;
+    actionName: string;
+    args: Record<string, unknown>;
+};
 
 export type MemoryWriteRequest = {
     capabilityId: typeof MEMORY_WRITE_CAPABILITY_ID;
@@ -142,6 +154,7 @@ export type ToolResult = {
     userNotice?: string;
     pendingApproval?: boolean;
     pendingRequest?: MemoryWriteRequest;
+    pendingPhoneAction?: PhoneActionRequest;
     mediaAttachments?: MediaAttachment[];
 };
 
@@ -1100,7 +1113,12 @@ function stringArrayArg(args: Record<string, unknown>, key: string): string[] | 
 function isPhoneControlToolName(name: string): boolean {
     return name === "读取手机当前屏幕"
         || name === "列出手机授权文件夹"
-        || name === "读取手机文件";
+        || name === "读取手机文件"
+        || name === "点击手机控件"
+        || name === "滑动手机屏幕"
+        || name === "在手机上输入文字"
+        || name === "执行手机系统操作"
+        || name === "启动手机应用";
 }
 
 function executePhoneControlTool(call: ToolCall): ToolResult {
@@ -1163,6 +1181,29 @@ function executePhoneControlTool(call: ToolCall): ToolResult {
             };
         }
 
+        if (call.name === "点击手机控件"
+            || call.name === "滑动手机屏幕"
+            || call.name === "在手机上输入文字"
+            || call.name === "执行手机系统操作"
+            || call.name === "启动手机应用") {
+            const validation = validatePhoneActionArgs(call.name, call.args);
+            if (validation) return { name: call.name, success: false, error: validation };
+            const request: PhoneActionRequest = {
+                capabilityId: PHONE_CONTROL_CAPABILITY_ID,
+                actionName: call.name,
+                args: { ...call.args },
+            };
+            const summary = describePhoneAction(request);
+            return {
+                name: call.name,
+                success: true,
+                data: `动作已提交给用户确认：${summary}。尚未执行。`,
+                pendingApproval: true,
+                pendingPhoneAction: request,
+                userNotice: "手机操作等待你确认",
+            };
+        }
+
         const documentId = requiredStringArg(call.args, "documentId");
         const base64 = readPhoneFileBase64(documentId);
         if (!base64) {
@@ -1181,6 +1222,89 @@ function executePhoneControlTool(call: ToolCall): ToolResult {
         const message = err instanceof Error ? err.message : String(err);
         return { name: call.name, success: false, error: message };
     }
+}
+
+function validatePhoneActionArgs(name: string, args: Record<string, unknown>): string | null {
+    const numberArg = (key: string) => typeof args[key] === "number" && Number.isFinite(args[key]) ? Number(args[key]) : null;
+    if (name === "点击手机控件") {
+        const x = numberArg("x"), y = numberArg("y");
+        if (x === null || y === null || x < 0 || y < 0 || x > 10000 || y > 10000) return "点击坐标无效，请先读取当前屏幕并使用可见控件的坐标。";
+        return null;
+    }
+    if (name === "滑动手机屏幕") {
+        const coords = ["x1", "y1", "x2", "y2"].map(numberArg);
+        if (coords.some(value => value === null || value < 0 || value > 10000)) return "滑动坐标无效。";
+        return null;
+    }
+    if (name === "在手机上输入文字") {
+        const text = typeof args.text === "string" ? args.text : "";
+        if (!text.trim()) return "输入内容不能为空。";
+        if (text.length > 4000) return "输入内容超过 4000 字限制。";
+        return null;
+    }
+    if (name === "执行手机系统操作") {
+        const allowed = ["back", "home", "recents", "notifications", "quick_settings"];
+        return typeof args.action === "string" && allowed.includes(args.action) ? null : "不支持的系统操作。";
+    }
+    if (name === "启动手机应用") {
+        return typeof args.packageName === "string" && /^[A-Za-z0-9_.]{3,180}$/.test(args.packageName)
+            ? null : "Android 应用包名无效。";
+    }
+    return "不支持的手机操作。";
+}
+
+function describePhoneAction(request: PhoneActionRequest): string {
+    const args = request.args;
+    switch (request.actionName) {
+        case "点击手机控件":
+            return `点击“${String(args.target || "指定位置")}”（坐标 ${args.x}, ${args.y}）`;
+        case "滑动手机屏幕":
+            return `滑动屏幕（${String(args.description || "未说明目的")}）`;
+        case "在手机上输入文字":
+            return `输入：${String(args.text || "").slice(0, 180)}${String(args.text || "").length > 180 ? "…" : ""}`;
+        case "执行手机系统操作":
+            return ({ back: "返回", home: "回到桌面", recents: "打开多任务", notifications: "打开通知栏", quick_settings: "打开快捷设置" } as Record<string, string>)[String(args.action)] || "系统操作";
+        case "启动手机应用":
+            return `启动应用：${String(args.appName || args.packageName)}`;
+        default:
+            return request.actionName;
+    }
+}
+
+export function approvePhoneActionRequest(request: PhoneActionRequest): ToolResult {
+    const capability = getInternalCapability(PHONE_CONTROL_CAPABILITY_ID);
+    if (!capability?.enabled || capability.mode === "off") {
+        return { name: request.actionName, success: false, error: "手机控制能力已关闭，操作未执行。" };
+    }
+    if (!isFloatAndroidShell() || !isPhoneControlEnabled()) {
+        return { name: request.actionName, success: false, error: "Float Android Shell 或无障碍服务不可用，操作未执行。" };
+    }
+    const validation = validatePhoneActionArgs(request.actionName, request.args);
+    if (validation) return { name: request.actionName, success: false, error: validation };
+    const args = request.args;
+    let success = false;
+    switch (request.actionName) {
+        case "点击手机控件":
+            success = tapPhoneScreen(Number(args.x), Number(args.y));
+            break;
+        case "滑动手机屏幕":
+            success = swipePhoneScreen(Number(args.x1), Number(args.y1), Number(args.x2), Number(args.y2), Number(args.durationMs) || 300);
+            break;
+        case "在手机上输入文字":
+            success = typeIntoPhone(String(args.text));
+            break;
+        case "执行手机系统操作":
+            success = performPhoneAction(String(args.action) as PhoneGlobalAction);
+            break;
+        case "启动手机应用":
+            success = openPhoneApp(String(args.packageName));
+            break;
+    }
+    return {
+        name: request.actionName,
+        success,
+        ...(success ? { data: "Android 已接受该操作请求。", userNotice: "已执行手机操作" } : { error: "Android 未能执行该操作，请确认系统权限和目标页面状态。" }),
+    };
 }
 
 async function executeLocalDataTool(call: ToolCall): Promise<ToolResult> {
