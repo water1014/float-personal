@@ -220,6 +220,45 @@ async function withExternalFetchTimeout<T>(
   }
 }
 
+const MAX_UPSTREAM_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_UPSTREAM_JSON_BYTES = 36 * 1024 * 1024;
+
+async function readBoundedResponseBuffer(response: Response, maxBytes: number): Promise<Buffer> {
+  const declaredLength = Number(response.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await response.body?.cancel();
+    throw new Error("上游返回内容超过大小限制");
+  }
+  if (!response.body) throw new Error("上游没有返回内容");
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new Error("上游返回内容超过大小限制");
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes);
+}
+
+async function readBoundedResponseJson(response: Response): Promise<unknown> {
+  const buffer = await readBoundedResponseBuffer(response, MAX_UPSTREAM_JSON_BYTES);
+  try {
+    return JSON.parse(buffer.toString("utf8"));
+  } catch {
+    throw new Error("上游返回的 JSON 格式无效");
+  }
+}
+
 const MAX_PROXY_IMAGE_BYTES = 25 * 1024 * 1024;
 
 async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: string }> {
@@ -390,10 +429,10 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
         }
         const contentType = (res.headers.get("content-type") || "").toLowerCase();
         if (contentType.startsWith("image/")) {
-          const buffer = Buffer.from(await res.arrayBuffer());
+          const buffer = await readBoundedResponseBuffer(res, MAX_UPSTREAM_IMAGE_BYTES);
           return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
         }
-        const json = await res.json().catch(() => null);
+        const json = await readBoundedResponseJson(res).catch(() => null);
         const extracted = extractFromObject(json);
         if (!extracted) {
           return { status: 502, body: { error: "代理响应中没有识别到图片，请确认接口返回 OpenAI 图片格式（data[].b64_json 或 url）" } };
@@ -456,12 +495,22 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
       // NovelAI 原生返回的是 zip 压缩包（内含 png）
       if (contentType.includes("zip") || buffer.slice(0, 4).toString("hex") === "504b0304") {
         const zip = await JSZip.loadAsync(buffer);
-        const files = Object.keys(zip.files);
-        const pngFilename = files.find(f => f.endsWith(".png")) || files[0];
+        const imageEntries = Object.entries(zip.files).filter(([name, entry]) =>
+          !entry.dir && name.toLowerCase().endsWith(".png") && !name.startsWith("/") && !name.split("/").includes("..")
+        );
+        const pngFilename = imageEntries[0]?.[0];
         if (!pngFilename) {
-          return { status: 502, body: { error: "NovelAI 返回的 ZIP 压缩包内未找到图片文件" } };
+          return { status: 502, body: { error: "NovelAI 返回的 ZIP 压缩包内未找到有效 PNG 图片" } };
         }
-        const imageBuffer = await zip.files[pngFilename].async("nodebuffer");
+        const zipEntry = zip.files[pngFilename] as typeof zip.files[string] & { _data?: { uncompressedSize?: number } };
+        const uncompressedSize = zipEntry._data?.uncompressedSize;
+        if (typeof uncompressedSize === "number" && uncompressedSize > MAX_UPSTREAM_IMAGE_BYTES) {
+          return { status: 502, body: { error: "NovelAI 解压后的图片超过 25 MB 限制" } };
+        }
+        const imageBuffer = await zipEntry.async("nodebuffer");
+        if (imageBuffer.byteLength > MAX_UPSTREAM_IMAGE_BYTES) {
+          return { status: 502, body: { error: "NovelAI 解压后的图片超过 25 MB 限制" } };
+        }
         return {
           status: 200,
           body: {
@@ -537,7 +586,7 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
         return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
       }
 
-      const json = await res.json();
+      const json = await readBoundedResponseJson(res);
       const extracted = extractFromObject(json);
       if (!extracted) {
         return { status: 502, body: { error: `生图 API 返回中没有找到图片字段：${JSON.stringify(Object.keys(json || {})).slice(0, 200)}` } };
