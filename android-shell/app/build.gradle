@@ -7,6 +7,7 @@ plugins {
 // Hosted builds retain the original remote-site behavior.
 def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
 def localUi = providers.gradleProperty("floatLocalUi").getOrElse("false").toBoolean()
+def previewBuild = providers.gradleProperty("floatPreview").getOrElse("false").toBoolean()
 def configuredSiteUrl = (System.getenv("SHELL_SITE_URL") ?: "").trim()
 def configuredPushServerUrl = (System.getenv("SHELL_PUSH_SERVER_URL") ?: (configuredSiteUrl ?: "https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app")).trim()
 def siteUrl = ""
@@ -46,11 +47,11 @@ android {
     }
 
     defaultConfig {
-        applicationId "app.floatphone.shell"
+        applicationId "app.floatphone.shell${previewBuild ? ".preview" : ""}"
         minSdk 26
         targetSdk 34
         versionCode 2
-        versionName "1.1.0"
+        versionName previewBuild ? "1.1.0-preview" : "1.1.0"
         buildConfigField "String", "SITE_URL", groovy.json.JsonOutput.toJson(siteUrl)
         buildConfigField "String", "PUSH_SERVER_URL", groovy.json.JsonOutput.toJson(pushServerUrl)
         buildConfigField "boolean", "LOCAL_UI", localUi.toString()
