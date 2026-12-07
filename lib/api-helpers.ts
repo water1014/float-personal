@@ -25,6 +25,7 @@ export function determineBaseUrl(config: { provider: string; baseUrl?: string })
         case "Zhipu":       return "https://open.bigmodel.cn/api/paas/v4";
         case "SiliconFlow": return "https://api.siliconflow.cn/v1";
         case "TogetherAI":  return "https://api.together.xyz/v1";
+        case "OpenCode Go": return "https://opencode.ai/inference/go/openai/v1";
         case "Custom":      return ""; // must be set via baseUrl
         default:            return "";
     }
