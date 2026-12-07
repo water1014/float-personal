@@ -4,6 +4,7 @@
 
 import type { ApiConfig } from "./settings-types";
 import { pushApiLog } from "./api-log-store";
+import { nativeOpenCodeFetch } from "./native-opencode-http";
 
 const SIMPLE_ANTHROPIC_AUTO_MAX_TOKENS = 8192;
 
@@ -205,7 +206,12 @@ export async function simpleLLMCall(
         const bodyTokenEstimate = Math.ceil(bodySize / 3);
         console.log("[simpleLLMCall] Request:", { url: fetchUrl.slice(0, 80), bodySize, bodyTokenEstimate, model: config.defaultModel });
 
-        const res = await fetch(fetchUrl, { method: "POST", headers, body, signal: options?.signal });
+        const nativeResponse = config.provider === "OpenCode Go"
+            ? nativeOpenCodeFetch(fetchUrl, { method: "POST", headers, body, signal: options?.signal })
+            : null;
+        const res = await (nativeResponse ?? fetch(fetchUrl, {
+            method: "POST", headers, body, signal: options?.signal,
+        }));
 
         if (!res.ok) {
             const errText = await res.text().catch(() => "");
