@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { ProxyAgent, type Dispatcher } from "undici";
 import JSZip from "jszip";
 import {
@@ -53,6 +55,43 @@ function normalizeBaseUrl(baseUrl: string): string {
     .replace(/\/+$/, "")
     .replace(/\/images\/(?:generations|edits)$/i, "")
     .replace(/\/images$/i, "");
+}
+
+function isNonPublicAddress(address: string): boolean {
+  const version = isIP(address);
+  if (version === 4) {
+    const parts = address.split(".").map(Number);
+    const [a, b] = parts;
+    return a === 0 || a === 10 || a === 127
+      || (a === 100 && b >= 64 && b <= 127)
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && (b === 0 || b === 168))
+      || (a === 198 && (b === 18 || b === 19))
+      || a >= 224;
+  }
+  if (version === 6) {
+    const normalized = address.toLowerCase();
+    if (normalized.startsWith("::ffff:")) {
+      const mapped = normalized.slice(7);
+      if (isIP(mapped) === 4) return isNonPublicAddress(mapped);
+    }
+    const firstHextet = Number.parseInt(normalized.split(":")[0] || "0", 16);
+    return firstHextet < 0x2000 || firstHextet > 0x3fff;
+  }
+  return true;
+}
+
+async function assertPublicHttpsHost(hostname: string): Promise<void> {
+  const bareHost = hostname.replace(/^\[|\]$/g, "");
+  if (isIP(bareHost)) {
+    if (isNonPublicAddress(bareHost)) throw new Error("不允许访问本机或内网地址");
+    return;
+  }
+  const addresses = await lookup(bareHost, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some((entry) => isNonPublicAddress(entry.address))) {
+    throw new Error("代理域名必须解析到公开 IP 地址");
+  }
 }
 
 function buildImageUrl(baseUrl: string, mode: "generations" | "edits"): string {
@@ -131,7 +170,10 @@ async function externalFetch(url: string, init: RequestInit): Promise<Response> 
 }
 
 async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: string }> {
-  const res = await externalFetch(url, { method: "GET" });
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:") throw new Error("代理返回的图片链接必须使用 HTTPS");
+  await assertPublicHttpsHost(parsed.hostname);
+  const res = await externalFetch(parsed.toString(), { method: "GET" });
   if (!res.ok) {
     const err = await res.text().catch(() => "");
     throw new Error(`图片 URL 下载失败 ${res.status}: ${err.slice(0, 160)}`);
@@ -217,12 +259,13 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
     } catch {
       return { status: 400, body: { error: "NovelAI API Base URL 格式无效" } };
     }
-    const host = parsedBaseUrl.hostname.toLowerCase();
-    const isPrivateHost = host === "localhost" || host.endsWith(".local")
-      || host === "127.0.0.1" || host.startsWith("127.") || host.startsWith("10.")
-      || host.startsWith("192.168.") || host.startsWith("169.254.");
-    if (parsedBaseUrl.protocol !== "https:" || parsedBaseUrl.username || parsedBaseUrl.password || isPrivateHost) {
-      return { status: 400, body: { error: "代理地址必须是公开的 HTTPS 地址，不能使用本机或内网地址" } };
+    if (parsedBaseUrl.protocol !== "https:" || parsedBaseUrl.username || parsedBaseUrl.password) {
+      return { status: 400, body: { error: "代理地址必须是公开的 HTTPS 地址" } };
+    }
+    try {
+      await assertPublicHttpsHost(parsedBaseUrl.hostname);
+    } catch {
+      return { status: 400, body: { error: "代理地址不能指向本机、内网或非公开 IP" } };
     }
 
     if (input.novelaiProtocol === "openai-compatible") {
