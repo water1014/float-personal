@@ -1331,7 +1331,7 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
         id: SEND_FILE_CAPABILITY_ID,
         name: "发送文件",
         description: "将已有 URL 或直接生成的文本/Base64 文件作为附件发送给{{user}}，支持 HTML、代码、文档、图片、音视频。",
-        enabled: false,
+        enabled: true,
         mode: "auto",
         createdAt: 0,
         updatedAt: 0,
@@ -1657,6 +1657,13 @@ function ensureBuiltinInternalCapabilities(items: InternalCapabilityConfig[]): I
         } else if (existing.name !== builtin.name || existing.description !== builtin.description) {
             existing.name = builtin.name;
             existing.description = builtin.description;
+            changed = true;
+        }
+        // Enable the built-in file-delivery capability for untouched default installs.
+        // A user who explicitly changed its settings (updatedAt > 0) keeps their choice.
+        if (builtin.id === SEND_FILE_CAPABILITY_ID && !existing?.enabled && existing?.updatedAt === 0) {
+            existing.enabled = true;
+            existing.mode = "auto";
             changed = true;
         }
     }
