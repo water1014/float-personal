@@ -30,14 +30,13 @@ android {
     namespace 'app.floatphone.shell'
     compileSdk 36
 
+    // Preserve Next.js's _next/ runtime directory in APK assets. AAPT's
+    // default <dir>_* ignore rule silently removes underscore-prefixed folders.
+    androidResources {
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+
     defaultConfig {
-        // Next.js static export stores runtime JS/CSS under _next/. Android's
-        // default AAPT asset filter silently drops underscore-prefixed folders.
-        // Keep the normal ignores, but remove the <dir>_* rule so the app ships
-        // the React chunks and stylesheets required to hydrate the local UI.
-        aaptOptions {
-            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
-        }
         applicationId "app.floatphone.shell"
         minSdk 26
         targetSdk 34
