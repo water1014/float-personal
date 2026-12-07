@@ -28,7 +28,7 @@ import { runCoreMemoryPipeline } from "@/lib/core-memory-builder";
 import { resolveAuxiliaryApiConfig, resolveUserIdentity } from "@/lib/settings-storage";
 import { generateEmbedding, resolveEmbeddingModel } from "@/lib/memory-embedding";
 import { BINDING_ACCENTS } from "@/lib/ui-accent-colors";
-import { analyzeMemoryEmotion, getMemoryDecaySnapshot } from "@/lib/memory-emotion-engine";
+import { analyzeMemoryEmotion, getMemoryDecaySnapshot, hasOpenLoopSignal } from "@/lib/memory-emotion-engine";
 
 type MemoryView = "list" | "detail" | "settings";
 type MemoryTab = "short" | "shared" | "core" | "long";
@@ -529,6 +529,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         origin: isManualMemoryEntry(source) ? "user_manual" : "user_edited",
                         editedByUser: true,
                         emotion: analyzeMemoryEmotion(content),
+                        unresolved: hasOpenLoopSignal(content),
                     },
                 }
                 : {
@@ -544,7 +545,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                     metadata: {
                         origin: "user_manual",
                         emotion: analyzeMemoryEmotion(content),
-                        resolved: false,
+                        unresolved: hasOpenLoopSignal(content),
                     },
                 };
 
