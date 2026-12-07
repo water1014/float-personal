@@ -53,13 +53,15 @@ async function measure(dir) {
 }
 
 try {
-  // The Android APK only needs the root Float application route. Its internal
-  // phone screens are React components imported by MainApp, not separate routes.
-  // Hide server route handlers, middleware and standalone web-only pages only
-  // for this isolated export build. Everything is restored even on failure.
+  // Keep the root Float application and the standalone World Builder route.
+  // World Builder is opened by the phone UI as /world-builder, so excluding
+  // its App Router directory leaves a dead link in local-UI APKs. Other
+  // server/API and web-only routes stay isolated from the static export.
+  // Everything is restored even on failure.
   const appEntries = await readdir(appDir, { withFileTypes: true });
   for (const entry of appEntries) {
     if (entry.isDirectory()) {
+      if (entry.name === "world-builder") continue;
       await moveAside(path.join(appDir, entry.name), `app-${entry.name}`);
     } else if (entry.name === "route.ts" || entry.name === "route.tsx") {
       await moveAside(path.join(appDir, entry.name), `app-root-${entry.name}`);
