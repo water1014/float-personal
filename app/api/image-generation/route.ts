@@ -490,7 +490,7 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
       }
 
       const contentType = (res.headers.get("content-type") || "").toLowerCase();
-      const buffer = Buffer.from(await res.arrayBuffer());
+      const buffer = await readBoundedResponseBuffer(res, MAX_UPSTREAM_IMAGE_BYTES);
 
       // NovelAI 原生返回的是 zip 压缩包（内含 png）
       if (contentType.includes("zip") || buffer.slice(0, 4).toString("hex") === "504b0304") {
@@ -582,7 +582,7 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
       }
 
       if (contentType.startsWith("image/")) {
-        const buffer = Buffer.from(await res.arrayBuffer());
+        const buffer = await readBoundedResponseBuffer(res, MAX_UPSTREAM_IMAGE_BYTES);
         return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
       }
 
