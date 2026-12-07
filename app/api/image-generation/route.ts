@@ -188,18 +188,34 @@ async function withExternalFetchTimeout<T>(
   }
 }
 
+const MAX_PROXY_IMAGE_BYTES = 25 * 1024 * 1024;
+
 async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: string }> {
   const parsed = new URL(url);
   if (parsed.protocol !== "https:") throw new Error("代理返回的图片链接必须使用 HTTPS");
   await assertPublicHttpsHost(parsed.hostname);
-  const res = await externalFetch(parsed.toString(), { method: "GET" });
-  if (!res.ok) {
-    const err = await res.text().catch(() => "");
-    throw new Error(`图片 URL 下载失败 ${res.status}: ${err.slice(0, 160)}`);
-  }
-  const mimeType = res.headers.get("content-type") || "image/png";
-  const buffer = Buffer.from(await res.arrayBuffer());
-  return { b64: buffer.toString("base64"), mimeType };
+  return withExternalFetchTimeout(parsed.toString(), { method: "GET" }, async (res) => {
+    if (!res.ok) {
+      const err = await res.text().catch(() => "");
+      throw new Error(`图片 URL 下载失败 ${res.status}: ${err.slice(0, 160)}`);
+    }
+    const declaredLength = Number(res.headers.get("content-length") || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_PROXY_IMAGE_BYTES) {
+      throw new Error("代理返回的图片超过 25 MB 限制");
+    }
+    const responseType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (responseType && !responseType.startsWith("image/") && responseType !== "application/octet-stream") {
+      throw new Error(`代理返回的不是图片文件（${responseType}）`);
+    }
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.byteLength > MAX_PROXY_IMAGE_BYTES) {
+      throw new Error("代理返回的图片超过 25 MB 限制");
+    }
+    return {
+      b64: buffer.toString("base64"),
+      mimeType: responseType.startsWith("image/") ? responseType : "image/png",
+    };
+  });
 }
 
 async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ status: number; body: Record<string, unknown> }> {
