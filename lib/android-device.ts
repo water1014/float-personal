@@ -24,6 +24,11 @@ export type FloatScreenSnapshot =
 
 type AndroidShellBridge = {
   getVersion?: () => string;
+  getBatteryInfo?: () => string;
+  hasUsageAccess?: () => boolean;
+  requestUsageAccess?: () => boolean;
+  getAppUsageStats?: (days: number) => string;
+  captureScreenOnce?: (requestId: string) => boolean;
   isAccessibilityEnabled?: () => boolean;
   openAccessibilitySettings?: () => void;
   getScreenSnapshot?: () => string;
@@ -51,6 +56,77 @@ declare global {
 
 export const isFloatAndroidShell = (): boolean =>
   typeof window !== "undefined" && typeof window.AndroidShell?.getVersion === "function";
+
+export type FloatBatteryInfo = {
+  available: boolean;
+  level?: number;
+  scale?: number;
+  percent?: number;
+  charging?: boolean;
+  status?: number;
+  plugged?: number;
+  temperatureC?: number;
+  voltageMv?: number;
+};
+
+export const getPhoneBatteryInfo = (): FloatBatteryInfo => {
+  const raw = window.AndroidShell?.getBatteryInfo?.();
+  if (!raw) return { available: false };
+  try { return JSON.parse(raw) as FloatBatteryInfo; }
+  catch { return { available: false }; }
+};
+
+export const hasPhoneUsageAccess = (): boolean =>
+  window.AndroidShell?.hasUsageAccess?.() ?? false;
+
+export const openPhoneUsageAccessSettings = (): boolean =>
+  window.AndroidShell?.requestUsageAccess?.() ?? false;
+
+export type FloatAppUsageStats = {
+  ok: boolean;
+  error?: string;
+  days?: number;
+  from?: number;
+  to?: number;
+  apps?: Array<{ packageName: string; foregroundTimeMs: number; lastUsedAt: number }>;
+};
+
+export const getPhoneAppUsageStats = (days = 1): FloatAppUsageStats => {
+  const raw = window.AndroidShell?.getAppUsageStats?.(Math.max(1, Math.min(30, Math.floor(days))));
+  if (!raw) return { ok: false, error: "not_android_shell" };
+  try { return JSON.parse(raw) as FloatAppUsageStats; }
+  catch { return { ok: false, error: "invalid_response" }; }
+};
+
+/** Request one screenshot. Android shows a native confirmation dialog for every capture. */
+export const capturePhoneScreen = (): Promise<string> => new Promise((resolve, reject) => {
+  const bridge = window.AndroidShell;
+  if (!bridge?.captureScreenOnce) {
+    reject(new Error("当前设备不支持屏幕截图"));
+    return;
+  }
+  const requestId = `screen-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  const timeout = window.setTimeout(() => {
+    window.removeEventListener("float:native-screen-capture", onResult as EventListener);
+    reject(new Error("等待屏幕截图确认超时"));
+  }, 45000);
+  const onResult = (event: Event) => {
+    const detail = (event as CustomEvent<{
+      requestId: string; dataBase64?: string | null; error?: string | null;
+    }>).detail;
+    if (!detail || detail.requestId !== requestId) return;
+    window.clearTimeout(timeout);
+    window.removeEventListener("float:native-screen-capture", onResult as EventListener);
+    if (detail.error || !detail.dataBase64) reject(new Error(detail.error || "截图失败"));
+    else resolve(detail.dataBase64);
+  };
+  window.addEventListener("float:native-screen-capture", onResult as EventListener);
+  if (!bridge.captureScreenOnce(requestId)) {
+    window.clearTimeout(timeout);
+    window.removeEventListener("float:native-screen-capture", onResult as EventListener);
+    reject(new Error("无法发起屏幕截图"));
+  }
+});
 
 export const isPhoneControlEnabled = (): boolean =>
   typeof window !== "undefined" && Boolean(window.AndroidShell?.isAccessibilityEnabled?.());
