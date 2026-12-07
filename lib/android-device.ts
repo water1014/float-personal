@@ -39,6 +39,7 @@ type AndroidShellBridge = {
   listFolder?: (documentId: string) => string;
   readDocumentBase64?: (documentId: string) => string;
   createDocument?: (parentId: string, name: string, mimeType: string, base64Data: string) => boolean;
+  overwriteDocument?: (documentId: string, base64Data: string) => boolean;
   createFolder?: (parentId: string, name: string) => boolean;
 };
 
@@ -147,3 +148,6 @@ export const revokePhoneFolder = (): boolean => {
   window.AndroidShell.clearSelectedFolder();
   return true;
 };
+
+export const overwritePhoneFile = (documentId: string, base64Data: string): boolean =>
+  window.AndroidShell?.overwriteDocument?.(documentId, base64Data) ?? false;
