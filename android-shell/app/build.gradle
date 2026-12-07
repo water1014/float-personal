@@ -36,8 +36,8 @@ android {
         targetSdk 34
         versionCode 1
         versionName "1.0.0"
-        buildConfigField "String", "SITE_URL", "\"\u0024{siteUrl}\""
-        buildConfigField "boolean", "LOCAL_UI", "\u0024{localUi}"
+        buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
+        buildConfigField "boolean", "LOCAL_UI", "${localUi}"
     }
 
     buildFeatures { buildConfig true }
