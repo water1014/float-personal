@@ -214,16 +214,18 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
     } catch {
       return { status: 400, body: { error: "NovelAI API Base URL 格式无效" } };
     }
-    if (parsedBaseUrl.protocol !== "https:" || parsedBaseUrl.username || parsedBaseUrl.password
-      || /^(localhost|127\\.|10\\.|192\\.168\\.|169\\.254\\.)/i.test(parsedBaseUrl.hostname)
-      || parsedBaseUrl.hostname.endsWith(".local")) {
+    const host = parsedBaseUrl.hostname.toLowerCase();
+    const isPrivateHost = host === "localhost" || host.endsWith(".local")
+      || host === "127.0.0.1" || host.startsWith("127.") || host.startsWith("10.")
+      || host.startsWith("192.168.") || host.startsWith("169.254.");
+    if (parsedBaseUrl.protocol !== "https:" || parsedBaseUrl.username || parsedBaseUrl.password || isPrivateHost) {
       return { status: 400, body: { error: "代理地址必须是公开的 HTTPS 地址，不能使用本机或内网地址" } };
     }
 
     if (input.novelaiProtocol === "openai-compatible") {
       const url = buildImageUrl(baseUrl, "generations");
       const compatiblePrompt = input.negativePrompt
-        ? `${prompt}\\n\\nAvoid: ${input.negativePrompt}`
+        ? `${prompt}\n\nAvoid: ${input.negativePrompt}`
         : prompt;
       const headers = {
         Authorization: `Bearer ${apiKey}`,
