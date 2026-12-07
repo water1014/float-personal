@@ -28,7 +28,7 @@ import remarkGfm from "remark-gfm";
 import { createPortal } from "react-dom";
 
 import { loadCharacters } from "@/lib/character-storage";
-import { addImageGalleryItem } from "@/lib/image-gallery-storage";
+import { addImageGalleryItem, listImageGalleryItems } from "@/lib/image-gallery-storage";
 import { Character } from "@/lib/character-types";
 import { loadCustomAppChatPlusActions, type RegisteredCustomAppChatPlusAction } from "@/lib/custom-app-chat-directives";
 import { CUSTOM_APPS_UPDATED_EVENT, getInstalledCustomApp } from "@/lib/custom-app-storage";
@@ -3591,24 +3591,47 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     // 聊天图片自动归档：用户发出的照片与角色发来的照片分开保存索引。
     useEffect(() => {
-        for (const message of messages) {
-            if (message.mediaType !== "media_file" || message.mediaData?.fileType !== "image" || !message.mediaUrl) continue;
-            const source = message.mediaData?.imageGenerationPrompt
-                ? "generated"
-                : message.role === "user" ? "user-sent" : "character-sent";
-            const senderId = message.senderCharacterId || (message.role === "assistant" ? session.contactId : undefined);
-            const sender = senderId ? loadCharacters().find(item => item.id === senderId) : undefined;
-            addImageGalleryItem({
-                mediaRef: message.mediaData?.imageGenerationMediaRef || message.mediaUrl,
-                source,
-                characterId: sender?.id,
-                characterName: sender?.name || message.senderName || undefined,
-                sessionId: session.id,
-                fileName: message.mediaData.fileName,
-                prompt: message.mediaData.imageGenerationPrompt,
-                createdAt: message.createdAt ? new Date(message.createdAt).getTime() : undefined,
-            });
-        }
+        let cancelled = false;
+        const archiveMessages = async () => {
+            const archivedIds = new Set(listImageGalleryItems().map(item => item.messageId).filter(Boolean));
+            for (const message of messages) {
+                if (cancelled) return;
+                if ((message.mediaType !== "media_file" && message.mediaType !== "image") || !message.mediaUrl) continue;
+                if (message.mediaType === "media_file" && message.mediaData?.fileType !== "image") continue;
+                if (archivedIds.has(message.id)) continue;
+                const source = message.mediaData?.imageGenerationPrompt
+                    ? "generated"
+                    : message.role === "user" ? "user-sent" : "character-sent";
+                const senderId = message.senderCharacterId || (message.role === "assistant" ? session.contactId : undefined);
+                const sender = senderId ? loadCharacters().find(item => item.id === senderId) : undefined;
+                let mediaRef = message.mediaData?.imageGenerationMediaRef || message.mediaUrl;
+                // 相机/相册选择器传来的 data URL 转存为 IndexedDB Blob，避免把整张照片塞进 KV 文本。
+                if (mediaRef.startsWith("data:image/")) {
+                    try {
+                        const response = await fetch(mediaRef);
+                        const blob = await response.blob();
+                        mediaRef = await storeMediaBlob(blob, blob.type || "image/jpeg", "image");
+                    } catch {
+                        continue;
+                    }
+                }
+                if (cancelled) return;
+                addImageGalleryItem({
+                    mediaRef,
+                    messageId: message.id,
+                    source,
+                    characterId: sender?.id,
+                    characterName: sender?.name || message.senderName || undefined,
+                    sessionId: session.id,
+                    fileName: message.mediaData?.fileName,
+                    prompt: message.mediaData?.imageGenerationPrompt,
+                    createdAt: message.createdAt ? new Date(message.createdAt).getTime() : undefined,
+                });
+                archivedIds.add(message.id);
+            }
+        };
+        void archiveMessages();
+        return () => { cancelled = true; };
     }, [messages, session.id, session.contactId]);
 
     const sendRichMessage = (mediaType: ChatMessage["mediaType"], mediaData: ChatMessage["mediaData"], content: string = "", mediaUrl?: string): boolean => {
