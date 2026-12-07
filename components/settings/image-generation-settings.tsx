@@ -393,6 +393,7 @@ export function ImageGenerationSettings() {
                                 onChange={(event) => {
                                     const protocol = event.target.value as "native" | "openai-compatible";
                                     updateNovelAi({ protocol });
+                                    setNaiModels(protocol === "native" ? NOVELAI_COMMON_MODELS : []);
                                     if (protocol === "openai-compatible") updateSettings({ requestMode: "server" });
                                     setNaiTokenStatus(null);
                                 }}
@@ -499,7 +500,7 @@ export function ImageGenerationSettings() {
                                         type="text"
                                         value={naiSettings.activePreset.model}
                                         onChange={(event) => updateActivePreset({ model: event.target.value })}
-                                        placeholder="nai-diffusion-4-curated-preview"
+                                        placeholder={naiSettings.protocol === "native" ? "nai-diffusion-4-curated-preview" : "填写代理商提供的模型 ID"}
                                         className={naiModels.length > 0 ? "w-full pr-9" : "w-full"}
                                     />
                                     {naiModels.length > 0 && (
@@ -521,15 +522,17 @@ export function ImageGenerationSettings() {
                                         </>
                                     )}
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={fetchNaiModels}
-                                    disabled={isFetchingNaiModels}
-                                    className="ui-btn ui-btn-soft-action min-h-11 shrink-0"
-                                >
-                                    <RefreshCw size={16} className={isFetchingNaiModels ? "animate-spin" : ""} />
-                                    {isFetchingNaiModels ? "处理中" : (naiSettings.protocol === "native" && naiSettings.baseUrl.trim().replace(/\/+$/, "") === "https://image.novelai.net" ? "验证 Token" : "加载模型")}
-                                </button>
+                                {naiSettings.protocol === "native" && (
+                                    <button
+                                        type="button"
+                                        onClick={fetchNaiModels}
+                                        disabled={isFetchingNaiModels}
+                                        className="ui-btn ui-btn-soft-action min-h-11 shrink-0"
+                                    >
+                                        <RefreshCw size={16} className={isFetchingNaiModels ? "animate-spin" : ""} />
+                                        {isFetchingNaiModels ? "处理中" : (naiSettings.baseUrl.trim().replace(/\/+$/, "") === "https://image.novelai.net" ? "验证 Token" : "加载模型")}
+                                    </button>
+                                )}
                             </div>
                             <span className="menu-desc ml-1 opacity-70">模型下拉列表内置于应用；“验证 Token”只检查凭证，不会发起生图。</span>
                         </div>
