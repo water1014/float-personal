@@ -69,7 +69,7 @@ object PhoneLocationReader {
         val chosen = current ?: lastKnown
         if (chosen == null) return JSONObject().put("ok", false).put("error", "location_unavailable")
         val age = ((System.currentTimeMillis() - chosen.time).coerceAtLeast(0L)) / 60000.0
-        val realtime = current != null
+        val realtime = current != null && age <= 1.0
         return JSONObject()
             .put("ok", true)
             .put("latitude", chosen.latitude)
