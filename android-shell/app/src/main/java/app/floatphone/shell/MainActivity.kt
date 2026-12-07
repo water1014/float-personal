@@ -154,7 +154,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        runCatching { PhoneAlarmScheduler.rescheduleAll(this) }
+        runCatching { PhoneAlarmScheduler.rescheduleIfPermissionChanged(this) }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
