@@ -80,10 +80,12 @@ object PhoneAlarmScheduler {
         }
         if (!canScheduleExact(context)) return false
         val days = item.optJSONArray("repeatDays") ?: JSONArray()
-        val at = nextTime(item.optInt("hour"), item.optInt("minute"), days)
-        item.put("nextAt", at)
-        manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent(context, id))
-        return true
+        return runCatching {
+            val at = nextTime(item.optInt("hour"), item.optInt("minute"), days)
+            item.put("nextAt", at)
+            manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent(context, id))
+            true
+        }.getOrDefault(false)
     }
 
     fun list(context: Context): JSONObject {
