@@ -7,6 +7,9 @@ on:
         description: "要加载的自部署站点地址（https://…）"
         required: false
         type: string
+  pull_request:
+    branches: [main]
+    paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
   push:
     branches: [main, feature/novelai-proxy-adapters]
     paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
