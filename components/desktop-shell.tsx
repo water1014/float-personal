@@ -2414,6 +2414,52 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
   // Mini chat window state
   const [showMiniChat, setShowMiniChat] = useState(false);
   const [miniSharePayload, setMiniSharePayload] = useState<ChatSharePayload | null>(null);
+
+  // Native Android edge-back must close the currently visible Float layer.
+  // The Android WebView cannot infer React's in-memory activeApp state from
+  // window.history, so expose an explicit synchronous bridge event instead.
+  useEffect(() => {
+    const onAndroidBack = (event: Event) => {
+      const detail = (event as CustomEvent<{ handled?: boolean }>).detail;
+      if (detail?.handled) return;
+
+      if (showMiniChat) {
+        setShowMiniChat(false);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (activeAppRef.current) {
+        activeAppRef.current = null;
+        setActiveApp(null);
+        setCustomAppLaunchContext(null);
+        setAppMarketLaunchContext(null);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (openFolderId) {
+        setOpenFolderId(null);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (showWidgetPicker) {
+        setShowWidgetPicker(false);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (showDesktopCustomizer) {
+        setShowDesktopCustomizer(false);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (editMode) {
+        setEditMode(false);
+        if (detail) detail.handled = true;
+      }
+    };
+    window.addEventListener("float:android-back", onAndroidBack);
+    return () => window.removeEventListener("float:android-back", onAndroidBack);
+  }, [showMiniChat, openFolderId, showWidgetPicker, showDesktopCustomizer, editMode]);
+
   const miniSessionRef = useRef<ChatSession | null>(null);
   const handleMiniChatClose = useCallback(() => setShowMiniChat(false), []);
   const handleMiniChatSessionChange = useCallback((session: ChatSession | null) => {
