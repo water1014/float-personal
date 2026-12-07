@@ -14,6 +14,7 @@ import {
   readPhoneFileBase64,
   writePhoneFile,
   createPhoneFolder,
+  revokePhoneFolder,
   type FloatPhoneFile,
   type FloatScreenSnapshot,
 } from "@/lib/android-device";
@@ -56,7 +57,7 @@ export function PhoneControlSettings() {
       return;
     }
     setFolderName(root.name);
-    const id = targetId || folderId || root.id;
+    const id = targetId || root.id;
     const result = listPhoneFolder(id);
     if (!result.ok) {
       setFileError(result.error);
@@ -70,7 +71,7 @@ export function PhoneControlSettings() {
 
   useEffect(() => {
     if (!inShell) return;
-    const onResume = () => refreshFolder();
+    const onResume = () => { setFolderStack([]); refreshFolder(); };
     window.addEventListener("focus", onResume);
     document.addEventListener("visibilitychange", onResume);
     refreshFolder();
@@ -251,7 +252,7 @@ export function PhoneControlSettings() {
           <>
             <div className="mt-3 flex items-center justify-between gap-2">
               <div className="min-w-0 text-xs opacity-70">已授权：{folderName}</div>
-              <button type="button" className="ui-btn ui-btn-outline shrink-0" onClick={() => refreshFolder()}>刷新</button>
+              <div className="flex shrink-0 gap-1"><button type="button" className="ui-btn ui-btn-outline" onClick={() => refreshFolder()}>刷新</button><button type="button" className="ui-btn ui-btn-outline" onClick={() => { revokePhoneFolder(); setFolderName(""); setFolderId(""); setFiles([]); setFolderStack([]); }}>撤销</button></div>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <button type="button" className="ui-btn ui-btn-outline" onClick={goFolderBack} disabled={!folderStack.length && folderId === getPhoneFolder()?.id}>
