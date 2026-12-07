@@ -2328,7 +2328,7 @@ async function generateNativeChatCompletion(
                             style: "native",
                             resultMarker,
                             imageMarker,
-                            request: buildProviderRequest(config, preset, snapshotMessages),
+                            request: buildProviderRequest(config, preset, snapshotMessages, { sessionId: session.id }),
                             session,
                             character,
                             userName: userIdentity?.name,
