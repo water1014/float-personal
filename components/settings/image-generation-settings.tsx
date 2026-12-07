@@ -277,9 +277,11 @@ export function ImageGenerationSettings() {
             setNaiModels(fetched);
             setNaiTokenStatus({
                 success: true,
-                message: naiSettings.protocol === "native"
-                    ? `连接成功，已加载 ${fetched.length} 个常用模型。`
-                    : `已切换 OpenAI 兼容模式，提供常用模型名称供选择；具体可用模型以代理商文档为准。`,
+                message: naiSettings.protocol === "openai-compatible"
+                    ? `已载入常用模型名称；具体可用模型以代理商文档为准。`
+                    : naiSettings.baseUrl.trim().replace(/\/+$/, "") !== "https://image.novelai.net"
+                        ? "已载入常用模型名称；第三方代理连通性请通过“测试生图”确认。"
+                        : `连接成功，已加载 ${fetched.length} 个常用模型。`,
             });
         } catch (err) {
             setNaiTokenStatus({ success: false, message: err instanceof Error ? err.message : String(err) });
@@ -387,7 +389,9 @@ export function ImageGenerationSettings() {
                             <Select
                                 value={naiSettings.protocol}
                                 onChange={(event) => {
-                                    updateNovelAi({ protocol: event.target.value as "native" | "openai-compatible" });
+                                    const protocol = event.target.value as "native" | "openai-compatible";
+                                    updateNovelAi({ protocol });
+                                    if (protocol === "openai-compatible") updateSettings({ requestMode: "server" });
                                     setNaiTokenStatus(null);
                                 }}
                             >
