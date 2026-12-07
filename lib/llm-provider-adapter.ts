@@ -70,6 +70,8 @@ export type LlmToolCallDelta = {
 type ProviderRequestOptions = {
     stream?: boolean;
     tools?: LlmToolDefinition[];
+    /** Stable chat session ID required by OpenCode Go on every generation request. */
+    sessionId?: string;
     /** 单次最大输出 token：按调用覆盖预设值（工坊输出护栏用）。不填则沿用预设/各家默认 */
     maxTokens?: number;
 };
