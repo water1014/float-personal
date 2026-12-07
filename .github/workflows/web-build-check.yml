@@ -1,0 +1,31 @@
+name: Float Web Build Check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feature/novelai-proxy-adapters]
+    paths:
+      - "app/**"
+      - "components/**"
+      - "lib/**"
+      - "scripts/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.mjs"
+      - "tsconfig.json"
+      - ".github/workflows/web-build-check.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build Float
+        run: npm run build
