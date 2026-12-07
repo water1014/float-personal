@@ -8,8 +8,15 @@ const OPEN_CODE_HOST = "opencode.ai";
 
 export async function POST(request: Request) {
     try {
+        const declaredLength = Number(request.headers.get("content-length") || 0);
+        if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+            return NextResponse.json({ error: "请求内容过大" }, { status: 413 });
+        }
+
         const raw = await request.text();
-        if (raw.length > MAX_BODY_BYTES) {
+        // String.length counts UTF-16 code units, not UTF-8 bytes. Prompts can
+        // contain CJK text, so enforce the actual wire-size limit as well.
+        if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
             return NextResponse.json({ error: "请求内容过大" }, { status: 413 });
         }
 
