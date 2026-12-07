@@ -1,4 +1,5 @@
 import type { InternalCapabilityConfig } from "./settings-types";
+import { isFloatAndroidShell } from "./android-device";
 import { isAgentComputerConfigured, isContainerComputer } from "./agent-computer";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { loadBridgeDataItems, loadBridgeShortcutActions, parseBridgeActionParameterSchema } from "./reality-bridge/storage";
@@ -16,6 +17,7 @@ export const LOCAL_DATA_LIBRARY_CAPABILITY_ID = "local_data_library";
 export const TOOLBOX_MANAGEMENT_CAPABILITY_ID = "toolbox_management";
 export const TIMED_WAKE_CAPABILITY_ID = "timed_wake";
 export const REALITY_BRIDGE_CAPABILITY_ID = "reality_bridge_send";
+export const PHONE_CONTROL_CAPABILITY_ID = "phone_control";
 
 export type InternalToolDefinition = {
     name: string;
@@ -23,6 +25,38 @@ export type InternalToolDefinition = {
     parameterSchema: string;
     usageGuide?: string;
 };
+
+const PHONE_SCREEN_PARAMETER_SCHEMA = JSON.stringify({ type: "object", properties: {} });
+const PHONE_FOLDER_LIST_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        documentId: { type: "string", description: "目录 ID；首次调用留空以查看用户授权的根目录" },
+    },
+});
+const PHONE_FILE_READ_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        documentId: { type: "string", description: "从目录列表中获得的文件 ID" },
+    },
+    required: ["documentId"],
+});
+const PHONE_CONTROL_USAGE_GUIDE = [
+    "你可以在用户明确要求时读取 TA 的真实 Android 手机信息。所有读取都只发生在 Float Android Shell 中，并且需要用户事先开启系统无障碍权限或选择授权文件夹。",
+    "",
+    "安全边界：当前只开放读取，不要声称自己能点击、输入、滑动、启动应用、创建或修改手机文件。不要尝试读取未授权文件夹。",
+    "",
+    "动作：读取手机当前屏幕",
+    "说明：读取当前前台窗口可访问的文字和控件信息，不是截图；密码字段会被跳过。",
+    "示例：[执行动作:读取手机当前屏幕({})]",
+    "",
+    "动作：列出手机授权文件夹",
+    "参数：documentId 可选；首次留空读取用户选定的根目录，之后可用目录 ID 进入子目录。",
+    "示例：[执行动作:列出手机授权文件夹({})]",
+    "",
+    "动作：读取手机文件",
+    "参数：documentId 必填，必须来自授权目录的列表结果。当前读取上限 20 MB，返回文本会截取以控制上下文长度。",
+    "示例：[执行动作:读取手机文件({\"documentId\":\"从目录列表取得的 ID\"})]",
+].join("\n");
 
 const MEMORY_WRITE_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
@@ -1180,6 +1214,15 @@ const TOOLBOX_MANAGEMENT_USAGE_GUIDE = [
 
 const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
     {
+        id: PHONE_CONTROL_CAPABILITY_ID,
+        name: "手机本体读取",
+        description: "在用户明确要求时读取用户真实 Android 手机当前屏幕，以及用户通过系统文件选择器明确授权的文件夹和文件。当前只提供读取能力。",
+        enabled: false,
+        mode: "confirm",
+        createdAt: 0,
+        updatedAt: 0,
+    },
+    {
         id: REALITY_BRIDGE_CAPABILITY_ID,
         name: "现实桥",
         description: "你活在{{user}}的小手机里，而现实桥是通向 TA 真实世界的那座桥：透过它能看见{{user}}真实手机上的实时状态（电量、健康数据等），也能在 TA 的真实手机上做事（运行 TA 登记的快捷指令）。",
@@ -1297,11 +1340,20 @@ export function getEnabledInternalCapabilities(appId?: string): InternalCapabili
         if (!item.enabled || item.mode === "off") return false;
         // 角色电脑是可插拔模块：没连接就不注入，模型完全看不见
         if (item.id === AGENT_COMPUTER_CAPABILITY_ID && !isAgentComputerConfigured()) return false;
+        if (item.id === PHONE_CONTROL_CAPABILITY_ID && !isFloatAndroidShell()) return false;
         return true;
     });
 }
 
 export function getInternalCapabilityToolDefinition(capability: InternalCapabilityConfig): InternalToolDefinition | null {
+    if (capability.id === PHONE_CONTROL_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: "{}",
+            usageGuide: PHONE_CONTROL_USAGE_GUIDE,
+        };
+    }
     if (capability.id === MEMORY_WRITE_CAPABILITY_ID) {
         return {
             name: capability.name,
@@ -1458,6 +1510,9 @@ export function getInternalCapabilitySubToolDefinition(
     capability: InternalCapabilityConfig,
     name: string,
 ): InternalToolDefinition | null {
+    if (capability.id === PHONE_CONTROL_CAPABILITY_ID) {
+        return PHONE_CONTROL_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
     if (capability.id === NOTE_WALL_CAPABILITY_ID) {
         return NOTE_WALL_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -1482,6 +1537,7 @@ export function getInternalCapabilitySubToolDefinition(
 export function getInternalCapabilitySubToolDefinitions(
     capability: InternalCapabilityConfig,
 ): InternalToolDefinition[] {
+    if (capability.id === PHONE_CONTROL_CAPABILITY_ID) return PHONE_CONTROL_SUBTOOLS;
     if (capability.id === NOTE_WALL_CAPABILITY_ID) {
         return NOTE_WALL_SUBTOOLS;
     }
@@ -1513,6 +1569,24 @@ export function findEnabledInternalSubToolDefinition(
     }
     return null;
 }
+
+const PHONE_CONTROL_SUBTOOLS: InternalToolDefinition[] = [
+    {
+        name: "读取手机当前屏幕",
+        description: "读取当前 Android 前台窗口可访问的文字与控件，不读取密码字段。",
+        parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA,
+    },
+    {
+        name: "列出手机授权文件夹",
+        description: "列出用户通过 Android 系统文件选择器明确授权的文件夹内容。",
+        parameterSchema: PHONE_FOLDER_LIST_PARAMETER_SCHEMA,
+    },
+    {
+        name: "读取手机文件",
+        description: "读取用户授权文件夹中的指定文件。documentId 必须来自该授权目录的列表结果。",
+        parameterSchema: PHONE_FILE_READ_PARAMETER_SCHEMA,
+    },
+];
 
 function ensureBuiltinInternalCapabilities(items: InternalCapabilityConfig[]): InternalCapabilityConfig[] {
     let changed = false;
