@@ -92,6 +92,7 @@ import {
     getPhoneNetworkInfo,
     getPhoneSoundState,
     getPhoneLocation,
+    readPhoneSensor,
     listPhoneSchedules,
     addPhoneSchedule,
     changePhoneSchedule,
@@ -1134,6 +1135,7 @@ function isPhoneControlToolName(name: string): boolean {
         || name === "读取手机网络"
         || name === "读取手机声音状态"
         || name === "读取手机定位"
+        || name === "读取手机传感器"
         || name === "读取系统日历日程"
         || name === "添加系统日历日程"
         || name === "修改系统日历日程"
@@ -1168,6 +1170,21 @@ async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionCo
     }
 
     try {
+
+        if (call.name === "读取手机传感器") {
+            const kind = typeof call.args.kind === "string" ? call.args.kind : "";
+            if (!["light", "proximity", "motion", "direction", "steps", "list"].includes(kind)) {
+                return { name: call.name, success: false, error: "传感器类型无效。" };
+            }
+            const result = readPhoneSensor(kind as "light" | "proximity" | "motion" | "direction" | "steps" | "list");
+            if (!result.ok) {
+                const permissionHint = result.error === "activity_recognition_permission_required"
+                    ? "已请求身体活动权限，请在 Android 弹窗中允许后重新询问。"
+                    : String(result.message || result.error || "读取传感器失败");
+                return { name: call.name, success: false, error: permissionHint, userNotice: "需要传感器权限或硬件支持" };
+            }
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2), userNotice: "已读取手机传感器" };
+        }
 
         if (call.name === "读取手机定位") {
             const result = getPhoneLocation();
