@@ -35,7 +35,7 @@ export function nativeOpenCodeFetch(
 ): Promise<Response> | null {
   if (typeof window === "undefined" || !window.AndroidShell?.requestOpenCodeHttp) return null;
 
-  const bridge = window.AndroidShell;
+  const bridge: AndroidShellBridge | undefined = window.AndroidShell;
   const requestId = `oc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const method = (init.method || "GET").toUpperCase();
   const headers = new Headers(init.headers);
