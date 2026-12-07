@@ -221,7 +221,7 @@ class PushService : Service() {
                         }.isSuccess
                         if (shown) return
                     }
-                    showMessageNotification(title, text2)
+                    showMessageNotification(title, text2, body.optString("url").ifBlank { "/" })
                 }
             }
 
@@ -270,11 +270,19 @@ class PushService : Service() {
         )
     }
 
-    private fun contentIntent(): PendingIntent = PendingIntent.getActivity(
-        this, 0,
-        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        PendingIntent.FLAG_IMMUTABLE,
-    )
+    private fun contentIntent(targetUrl: String? = null, requestCode: Int = 0): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (!targetUrl.isNullOrBlank()) {
+            intent.putExtra(MainActivity.EXTRA_OPEN_URL, targetUrl)
+        }
+        return PendingIntent.getActivity(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
 
     private fun buildKeepAliveNotification(text: String): Notification =
         NotificationCompat.Builder(this, CH_KEEPALIVE)
@@ -349,7 +357,7 @@ class PushService : Service() {
         getSystemService(NotificationManager::class.java).notify(CallAlert.NOTIF_MISSED_ID, notification)
     }
 
-    private fun showMessageNotification(title: String, body: String) {
+    private fun showMessageNotification(title: String, body: String, targetUrl: String) {
         val now = System.currentTimeMillis()
         val sender = android.app.Person.Builder().setName(title).build()
         val history = synchronized(messageHistory) {
@@ -382,7 +390,7 @@ class PushService : Service() {
             )
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
-            .setContentIntent(contentIntent())
+            .setContentIntent(contentIntent(safeNotificationTarget(targetUrl), title.hashCode()))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .build()
 
@@ -390,6 +398,16 @@ class PushService : Service() {
         // notification and MessagingStyle keeps the latest five previews together.
         val tag = "float-message-" + title.hashCode()
         getSystemService(NotificationManager::class.java).notify(tag, 200, notification)
+    }
+
+    /** Only accept same-app relative destinations from push payloads. */
+    private fun safeNotificationTarget(raw: String): String {
+        val value = raw.trim()
+        if (value.isEmpty() || value.startsWith("//")) return "/"
+        val parsed = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return "/"
+        if (parsed.isAbsolute || parsed.encodedAuthority != null) return "/"
+        if (!value.startsWith("/")) return "/"
+        return value.take(1500)
     }
 
     private fun sleepSec(sec: Long) {
