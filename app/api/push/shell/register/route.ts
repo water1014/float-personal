@@ -49,6 +49,19 @@ export async function POST(request: Request) {
       }]),
     });
     if (!result.ok) return NextResponse.json({ ok: false, error: "device_registration_failed" }, { status: 503 });
+    const subscription = await supabaseRestFetch("push_subscriptions", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates" },
+      body: JSON.stringify([{
+        endpoint: `shell:${deviceId}`,
+        user_id: `shell-device:${deviceId}`,
+        p256dh: "shell",
+        auth: "shell",
+        user_agent: clean(request.headers.get("user-agent"), 300) || "FloatShell Android",
+        fail_count: 0,
+      }]),
+    });
+    if (!subscription.ok) return NextResponse.json({ ok: false, error: "device_subscription_failed" }, { status: 503 });
     return NextResponse.json({ ok: true, deviceId }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json({ ok: false, error: "device_registration_failed" }, { status: 500 });
