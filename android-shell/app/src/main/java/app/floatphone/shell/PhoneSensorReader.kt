@@ -56,10 +56,12 @@ object PhoneSensorReader {
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
-        val registered = manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL, Handler(Looper.getMainLooper()))
+        val handler = Handler(Looper.getMainLooper())
+        val registered = manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler)
         if (!registered) return JSONObject().put("ok", false).put("error", "sensor_registration_failed")
+        if (kind == "motion") handler.postDelayed({ latch.countDown() }, 1000L)
         try {
-            latch.await(if (kind == "motion") 1200 else 2500, TimeUnit.MILLISECONDS)
+            latch.await(if (kind == "motion") 1500 else 2500, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
