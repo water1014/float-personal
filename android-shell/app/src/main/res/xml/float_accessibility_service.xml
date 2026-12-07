@@ -7,5 +7,4 @@
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
-    android:packageNames=""
-    android:settingsActivity="" />
+ />
