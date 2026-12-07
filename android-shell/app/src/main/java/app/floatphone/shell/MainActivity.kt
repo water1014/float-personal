@@ -31,22 +31,20 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 
 /**
- * Float 小手机安卓壳：全屏 WebView 直接加载线上站点。
- * 网页每次部署即时生效，本壳只负责原生能力（推送长连接、文件上下行、外链）。
+ * Float 小手机安卓壳：全屏 WebView + 受用户授权的原生手机能力。
+ * 网页只能从配置的 HTTPS 同源页面调用 AndroidShell。
  */
 class MainActivity : AppCompatActivity() {
 
     companion object {
         val SITE_URL: String = BuildConfig.SITE_URL
         const val VERSION = "1.0.0"
-        /** 来电接听等场景的站内深链（必须以 SITE_URL 开头，否则忽略） */
         const val EXTRA_OPEN_URL = "open_url"
     }
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
-    /** 仅允许 HTTPS 且与配置站点完全同源的链接留在 WebView 内。 */
     private fun isSiteOrigin(uri: Uri): Boolean {
         val site = Uri.parse(SITE_URL)
         return uri.scheme.equals("https", ignoreCase = true)
@@ -69,9 +67,6 @@ class MainActivity : AppCompatActivity() {
         if (granted) PushService.start(this)
     }
 
-    // 网页侧 getUserMedia（通话按住说话、语音条录音、视频通话摄像头）触发的
-    // WebView 权限请求：先要系统运行时权限，拿到后再转授给页面。
-    // 不实现 onPermissionRequest 时 WebView 会静默拒绝，页面永远拿不到麦克风。
     private var pendingWebPermissionRequest: android.webkit.PermissionRequest? = null
 
     private val webPermissionLauncher = registerForActivityResult(
@@ -97,13 +92,10 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        // 音量键默认调媒体流：WebView 里的语音条/TTS 都走媒体流播放，
-        // 不设的话短音频没在播时按键调的是铃声，用户感觉"音量键无效、声音巨大"
         volumeControlStream = AudioManager.STREAM_MUSIC
 
         webView = WebView(this)
         setContentView(webView)
-
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -114,31 +106,23 @@ class MainActivity : AppCompatActivity() {
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
-
         webView.addJavascriptInterface(ShellBridge(), "AndroidShell")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 val scheme = url.scheme ?: return false
-                // 站内导航留在壳里；http(s) 外链和自定义协议（shortcuts:// 等）交给系统
                 if (scheme == "http" || scheme == "https") {
                     if (isSiteOrigin(url)) return false
-                    return runCatching {
-                        startActivity(Intent(Intent.ACTION_VIEW, url)); true
-                    }.getOrDefault(true)
+                    return runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)); true }.getOrDefault(true)
                 }
-                return runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, url)); true
-                }.getOrDefault(true)
+                return runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)); true }.getOrDefault(true)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 val pageUri = runCatching { Uri.parse(url) }.getOrNull() ?: return
                 if (!isSiteOrigin(pageUri)) return
-                // WebView 的 DownloadListener 不会可靠处理 blob/data URL。
-                // 在站内页面捕获这类下载，交给原生桥写入系统下载目录。
                 view.evaluateJavascript("""
                     (function () {
                       if (window.__floatNativeDownloadInstalled) return;
@@ -157,10 +141,7 @@ class MainActivity : AppCompatActivity() {
                             reader.onloadend = function () {
                               var result = String(reader.result || '');
                               var comma = result.indexOf(',');
-                              if (comma < 0 || !window.AndroidShell) {
-                                alert('文件读取失败，请重试');
-                                return;
-                              }
+                              if (comma < 0 || !window.AndroidShell) { alert('文件读取失败，请重试'); return; }
                               var ok = window.AndroidShell.saveFile(result.substring(comma + 1), filename, blob.type || 'application/octet-stream');
                               if (!ok) alert('文件保存失败，请检查存储空间后重试');
                             };
@@ -176,8 +157,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
                 val supported = request.resources.filter { webResourcePermissions(it).isNotEmpty() }
                 if (supported.isEmpty()) { request.deny(); return }
-                val missing = supported.flatMap { webResourcePermissions(it) }
-                    .distinct()
+                val missing = supported.flatMap { webResourcePermissions(it) }.distinct()
                     .filter { ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED }
                 if (missing.isEmpty()) { request.grant(supported.toTypedArray()); return }
                 if (pendingWebPermissionRequest != null) { request.deny(); return }
@@ -192,19 +172,14 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 filePathCallback?.onReceiveValue(emptyArray())
                 filePathCallback = callback
-                return runCatching {
-                    fileChooserLauncher.launch(params.createIntent()); true
-                }.getOrElse {
-                    filePathCallback = null; false
-                }
+                return runCatching { fileChooserLauncher.launch(params.createIntent()); true }
+                    .getOrElse { filePathCallback = null; false }
             }
         }
 
-        // 备份导出等下载：交给系统下载管理器，落到公共下载目录
         webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             runCatching {
                 if (url.startsWith("blob:") || url.startsWith("data:")) {
-                    // blob/data 由页面内 JS 触发的 a[download] 处理；提示用户等待
                     Toast.makeText(this, "正在导出…", Toast.LENGTH_SHORT).show()
                     return@DownloadListener
                 }
@@ -228,17 +203,14 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        // 冷启动带深链（如来电接听）直接加载目标；否则加载首页
         webView.loadUrl(consumeOpenUrl(intent) ?: SITE_URL)
         ensurePushService()
     }
 
-    /** singleTask：App 已在运行时（如全屏来电页接听）通过 onNewIntent 送达深链 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val target = consumeOpenUrl(intent) ?: return
-        // SPA 已加载：loadUrl 到同页 hash 只触发 hashchange，不会整页重载
         webView.loadUrl(target)
     }
 
@@ -251,8 +223,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun ensurePushService() {
         if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
@@ -266,24 +237,18 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    /** 暴露给网页的原生桥（网页侧可用 window.AndroidShell 特性检测壳环境）。 */
     inner class ShellBridge {
         @JavascriptInterface
         fun getVersion(): String = VERSION
 
-        /** 将网页生成的 blob/data 文件保存到系统下载目录。单文件上限 40 MB。 */
         @JavascriptInterface
         fun saveFile(base64Data: String, requestedName: String, requestedMimeType: String): Boolean {
             return try {
                 if (base64Data.length > 56 * 1024 * 1024) return false
                 val bytes = Base64.decode(base64Data, Base64.DEFAULT)
                 if (bytes.isEmpty() || bytes.size > 40 * 1024 * 1024) return false
-                val safeName = requestedName
-                    .substringAfterLast('/')
-                    .substringAfterLast('\\')
-                    .replace(Regex("[^A-Za-z0-9._一-龥-]"), "_")
-                    .take(120)
-                    .ifBlank { "Float-export" }
+                val safeName = requestedName.substringAfterLast('/').substringAfterLast('\\')
+                    .replace(Regex("[^A-Za-z0-9._一-龥-]"), "_").take(120).ifBlank { "Float-export" }
                 val mimeType = requestedMimeType.takeIf { it.matches(Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")) }
                     ?: "application/octet-stream"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -293,8 +258,7 @@ class MainActivity : AppCompatActivity() {
                         put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Float")
                         put(MediaStore.Downloads.IS_PENDING, 1)
                     }
-                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                        ?: return false
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
                     contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                         ?: run { contentResolver.delete(uri, null, null); return false }
                     values.clear()
@@ -305,35 +269,72 @@ class MainActivity : AppCompatActivity() {
                     if (!directory.exists()) directory.mkdirs()
                     java.io.File(directory, safeName).writeBytes(bytes)
                 }
-                runOnUiThread {
-                    Toast.makeText(this, "文件已保存到下载/Float", Toast.LENGTH_LONG).show()
-                }
+                runOnUiThread { Toast.makeText(this@MainActivity, "文件已保存到下载/Float", Toast.LENGTH_LONG).show() }
                 true
-            } catch (_: Exception) {
-                false
+            } catch (_: Exception) { false }
+        }
+
+        /** 查看无障碍服务是否已由用户在系统设置中开启。 */
+        @JavascriptInterface
+        fun isAccessibilityEnabled(): Boolean = FloatAccessibilityService.isEnabled(this@MainActivity)
+
+        /** 只打开 Android 官方无障碍设置页，不会替用户开启权限。 */
+        @JavascriptInterface
+        fun openAccessibilitySettings() {
+            runOnUiThread {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
 
-        /** 打开本应用的系统设置页（引导用户关电池限制、开自启动）。 */
+        /** 读取当前可访问窗口的文本和控件语义，不读取密码字段。 */
+        @JavascriptInterface
+        fun getScreenSnapshot(): String = FloatAccessibilityService.instance?.snapshot()
+            ?: """{"available":false,"reason":"accessibility_not_enabled"}"""
+
+        /** 点击当前屏幕坐标，坐标以屏幕左上角为原点。 */
+        @JavascriptInterface
+        fun tap(x: Int, y: Int): Boolean = FloatAccessibilityService.instance?.tap(x, y) ?: false
+
+        /** 在屏幕上执行滑动，durationMs 会被限制在 80 至 1500 毫秒。 */
+        @JavascriptInterface
+        fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+            FloatAccessibilityService.instance?.swipe(x1, y1, x2, y2, durationMs) ?: false
+
+        /** 将文字输入到当前获得焦点的可编辑控件。 */
+        @JavascriptInterface
+        fun typeText(value: String): Boolean = FloatAccessibilityService.instance?.typeText(value.take(4000)) ?: false
+
+        /** 执行 Android 全局返回、主页、最近任务、通知栏等系统动作。 */
+        @JavascriptInterface
+        fun globalAction(action: String): Boolean =
+            FloatAccessibilityService.instance?.globalAction(action) ?: false
+
+        /** 打开用户已安装的应用；只启动，不读取其私有数据。 */
+        @JavascriptInterface
+        fun launchApp(packageName: String): Boolean {
+            if (!packageName.matches(Regex("[A-Za-z0-9_.]+"))) return false
+            return runCatching {
+                val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return false
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launch)
+                true
+            }.getOrDefault(false)
+        }
+
         @JavascriptInterface
         fun openAppSettings() {
             runCatching {
-                startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
 
-        /** 请求忽略电池优化（保活关键一步）。 */
         @SuppressLint("BatteryLife")
         @JavascriptInterface
         fun requestIgnoreBatteryOptimization() {
             runCatching {
-                startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
     }
