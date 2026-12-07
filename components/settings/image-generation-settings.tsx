@@ -174,6 +174,8 @@ export function ImageGenerationSettings() {
         const activePreset = presets.find(p => p.id === nai?.activePresetId) || presets[0];
         return {
             apiKey: nai?.apiKey || "",
+            baseUrl: nai?.baseUrl || "https://image.novelai.net",
+            protocol: nai?.protocol === "openai-compatible" ? "openai-compatible" : "native",
             activePresetId: activePreset.id,
             presets,
             activePreset,
@@ -185,6 +187,8 @@ export function ImageGenerationSettings() {
             ...settings,
             novelai: {
                 apiKey: naiSettings.apiKey,
+                baseUrl: naiSettings.baseUrl,
+                protocol: naiSettings.protocol,
                 activePresetId: naiSettings.activePresetId,
                 presets: naiSettings.presets,
                 ...patch,
@@ -377,7 +381,35 @@ export function ImageGenerationSettings() {
                     /* --- NovelAI 配置面板 --- */
                     <>
                         <div className="flex flex-col gap-1">
-                            <label className="menu-desc ml-1">NovelAI API Token</label>
+                            <label className="menu-desc ml-1">代理协议</label>
+                            <Select
+                                value={naiSettings.protocol}
+                                onChange={(event) => {
+                                    updateNovelAi({ protocol: event.target.value as "native" | "openai-compatible" });
+                                    setNaiTokenStatus(null);
+                                }}
+                            >
+                                <option value="native">NovelAI 原生协议（官方 / 原生中转）</option>
+                                <option value="openai-compatible">OpenAI 兼容图片接口</option>
+                            </Select>
+                            <span className="menu-desc ml-1">根据第三方代理文档选择。两种协议的请求格式不同。</span>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                            <label className="menu-desc ml-1">API Base URL</label>
+                            <Input
+                                value={naiSettings.baseUrl}
+                                onChange={(event) => {
+                                    updateNovelAi({ baseUrl: event.target.value });
+                                    setNaiTokenStatus(null);
+                                }}
+                                placeholder="https://image.novelai.net"
+                            />
+                            <span className="menu-desc ml-1">官方默认地址为 https://image.novelai.net；使用代理时填写代理提供的 API 根地址，不要填写完整生成路径。</span>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                            <label className="menu-desc ml-1">API Key / Token</label>
                             <Input
                                 type="password"
                                 value={naiSettings.apiKey}
@@ -387,7 +419,7 @@ export function ImageGenerationSettings() {
                                 }}
                                 placeholder="pst-..."
                             />
-                            <span className="menu-desc ml-1">可在 NovelAI 官网 Account 页面获取 Persistent API Token。</span>
+                            <span className="menu-desc ml-1">填写官方 Persistent API Token，或第三方代理平台分配的密钥。</span>
                             {naiTokenStatus && (
                                 <div role={naiTokenStatus.success ? "status" : "alert"} className="mt-2">
                                     <Alert variant={naiTokenStatus.success ? "success" : "danger"}>
