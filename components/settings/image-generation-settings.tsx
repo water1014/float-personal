@@ -528,7 +528,7 @@ export function ImageGenerationSettings() {
                                     className="ui-btn ui-btn-soft-action min-h-11 shrink-0"
                                 >
                                     <RefreshCw size={16} className={isFetchingNaiModels ? "animate-spin" : ""} />
-                                    {isFetchingNaiModels ? "验证中" : "验证 Token"}
+                                    {isFetchingNaiModels ? "处理中" : (naiSettings.protocol === "native" && naiSettings.baseUrl.trim().replace(/\/+$/, "") === "https://image.novelai.net" ? "验证 Token" : "加载模型")}
                                 </button>
                             </div>
                             <span className="menu-desc ml-1 opacity-70">模型下拉列表内置于应用；“验证 Token”只检查凭证，不会发起生图。</span>
