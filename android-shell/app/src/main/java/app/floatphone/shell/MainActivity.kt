@@ -1172,7 +1172,7 @@ class MainActivity : AppCompatActivity() {
                 val isWifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
                 if (isWifi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     // transportInfo is only available from Android 10; OEMs may still redact it.
-                    val wifi = runCatching { caps.transportInfo as? android.net.wifi.WifiInfo }.getOrNull()
+                    val wifi = runCatching { caps?.transportInfo as? android.net.wifi.WifiInfo }.getOrNull()
                     wifiName = wifi?.ssid.orEmpty().removePrefix("\"").removeSuffix("\"")
                         .takeUnless { it.equals("<unknown ssid>", true) }.orEmpty()
                     wifiSignal = wifi?.rssi ?: -1
