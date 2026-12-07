@@ -3559,7 +3559,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 const { deleteMediaRef } = await import("@/lib/media-cache-storage");
                 await deleteMediaRef(ref);
             }
-            onClosePanels();
         } catch (error) {
             showChatToast(error instanceof Error ? error.message : "文件读取失败");
         }
