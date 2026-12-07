@@ -96,6 +96,9 @@ jobs:
         run: npm ci
 
       - name: Export original Float UI into Android assets
+        env:
+          # UI stays inside the APK; only the OpenCode Go server relay is remote.
+          NEXT_PUBLIC_OPENCODE_PROXY_ORIGIN: https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app
         run: npm run build:android-local-ui
 
       - uses: actions/setup-java@v4
