@@ -8,7 +8,97 @@ plugins {
 def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
 def localUi = providers.gradleProperty("floatLocalUi").getOrElse("false").toBoolean()
 def configuredSiteUrl = (System.getenv("SHELL_SITE_URL") ?: "").trim()
+def configuredPushServerUrl = (System.getenv("SHELL_PUSH_SERVER_URL") ?: configuredSiteUrl ?: "https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app").trim()
 def siteUrl = ""
+def parsedPushServerUrl
+try {
+    parsedPushServerUrl = new URI(configuredPushServerUrl)
+} catch (Exception ignored) {
+    throw new GradleException("SHELL_PUSH_SERVER_URL 格式无效。")
+}
+if (parsedPushServerUrl.scheme != "https" || !parsedPushServerUrl.host || parsedPushServerUrl.userInfo) {
+    throw new GradleException("SHELL_PUSH_SERVER_URL 必须是有效的 HTTPS 地址。")
+}
+def pushServerUrl = configuredPushServerUrl.replaceAll('/+
+
+if (!localUi) {
+    if (!configuredSiteUrl) {
+        throw new GradleException("请先设置 SHELL_SITE_URL（可访问的 HTTPS Float 站点地址）。")
+    }
+    def parsedSiteUrl
+    try {
+        parsedSiteUrl = new URI(configuredSiteUrl)
+    } catch (Exception ignored) {
+        throw new GradleException("SHELL_SITE_URL 格式无效。")
+    }
+    if (parsedSiteUrl.scheme != "https" || !parsedSiteUrl.host || parsedSiteUrl.userInfo) {
+        throw new GradleException("SHELL_SITE_URL 必须是有效的 HTTPS 地址。")
+    }
+    siteUrl = configuredSiteUrl.replaceAll('/+$', '')
+}
+
+android {
+    namespace 'app.floatphone.shell'
+    compileSdk 36
+
+    // Preserve Next.js's _next/ runtime directory in APK assets. AAPT's
+    // default <dir>_* ignore rule silently removes underscore-prefixed folders.
+    androidResources {
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+
+    defaultConfig {
+        applicationId "app.floatphone.shell"
+        minSdk 26
+        targetSdk 34
+        versionCode 2
+        versionName "1.1.0"
+        buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
+        buildConfigField "String", "PUSH_SERVER_URL", "\"${pushServerUrl}\""
+        buildConfigField "boolean", "LOCAL_UI", "${localUi}"
+    }
+
+    buildFeatures { buildConfig true }
+
+    sourceSets {
+        main {
+            if (localUi) assets.srcDir("src/local/assets")
+        }
+    }
+
+    if (ksFile) {
+        signingConfigs {
+            release {
+                storeFile file(ksFile)
+                storePassword System.getenv("SHELL_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("SHELL_KEY_ALIAS")
+                keyPassword System.getenv("SHELL_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ksFile) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.activity:activity-ktx:1.9.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}
+, '')
 
 if (!localUi) {
     if (!configuredSiteUrl) {
