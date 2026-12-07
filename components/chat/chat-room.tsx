@@ -28,6 +28,7 @@ import remarkGfm from "remark-gfm";
 import { createPortal } from "react-dom";
 
 import { loadCharacters } from "@/lib/character-storage";
+import { addImageGalleryItem } from "@/lib/image-gallery-storage";
 import { Character } from "@/lib/character-types";
 import { loadCustomAppChatPlusActions, type RegisteredCustomAppChatPlusAction } from "@/lib/custom-app-chat-directives";
 import { CUSTOM_APPS_UPDATED_EVENT, getInstalledCustomApp } from "@/lib/custom-app-storage";
@@ -3587,6 +3588,25 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             showChatToast(error instanceof Error ? error.message : "文件读取失败");
         }
     };
+
+    // 聊天图片自动归档：用户发出的照片与角色发来的照片分开保存索引。
+    useEffect(() => {
+        for (const message of messages) {
+            if (message.mediaType !== "media_file" || message.mediaData?.fileType !== "image" || !message.mediaUrl) continue;
+            const source = message.role === "user" ? "user-sent" : "character-sent";
+            const senderId = message.senderCharacterId || (message.role === "assistant" ? session.contactId : undefined);
+            const sender = senderId ? loadCharacters().find(item => item.id === senderId) : undefined;
+            addImageGalleryItem({
+                mediaRef: message.mediaUrl,
+                source,
+                characterId: sender?.id,
+                characterName: sender?.name || message.senderName || undefined,
+                sessionId: session.id,
+                fileName: message.mediaData.fileName,
+                createdAt: message.createdAt ? new Date(message.createdAt).getTime() : undefined,
+            });
+        }
+    }, [messages, session.id, session.contactId]);
 
     const sendRichMessage = (mediaType: ChatMessage["mediaType"], mediaData: ChatMessage["mediaData"], content: string = "", mediaUrl?: string): boolean => {
         if (!ensureGroupSpeakPermission()) return false;
