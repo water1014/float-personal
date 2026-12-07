@@ -43,6 +43,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
+    /** 仅允许 HTTPS 且与配置站点完全同源的链接留在 WebView 内。 */
+    private fun isSiteOrigin(uri: Uri): Boolean {
+        val site = Uri.parse(SITE_URL)
+        return uri.scheme.equals("https", ignoreCase = true)
+            && uri.host.equals(site.host, ignoreCase = true)
+            && (uri.port.takeIf { it != -1 } ?: 443) == (site.port.takeIf { it != -1 } ?: 443)
+    }
+
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -112,7 +120,7 @@ class MainActivity : AppCompatActivity() {
                 val scheme = url.scheme ?: return false
                 // 站内导航留在壳里；http(s) 外链和自定义协议（shortcuts:// 等）交给系统
                 if (scheme == "http" || scheme == "https") {
-                    if (url.host == Uri.parse(SITE_URL).host) return false
+                    if (isSiteOrigin(url)) return false
                     return runCatching {
                         startActivity(Intent(Intent.ACTION_VIEW, url)); true
                     }.getOrDefault(true)
@@ -196,7 +204,8 @@ class MainActivity : AppCompatActivity() {
     private fun consumeOpenUrl(intent: Intent?): String? {
         val target = intent?.getStringExtra(EXTRA_OPEN_URL) ?: return null
         intent.removeExtra(EXTRA_OPEN_URL)
-        return target.takeIf { it.startsWith(SITE_URL) }
+        val targetUri = runCatching { Uri.parse(target) }.getOrNull() ?: return null
+        return target.takeIf { isSiteOrigin(targetUri) }
     }
 
     private fun ensurePushService() {
