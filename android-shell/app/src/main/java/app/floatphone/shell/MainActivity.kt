@@ -280,7 +280,7 @@ class MainActivity : AppCompatActivity() {
                 if (bytes.isEmpty() || bytes.size > 40 * 1024 * 1024) return false
                 val safeName = requestedName
                     .substringAfterLast('/')
-                    .substringAfterLast('\\\\')
+                    .substringAfterLast('\\')
                     .replace(Regex("[^A-Za-z0-9._一-龥-]"), "_")
                     .take(120)
                     .ifBlank { "Float-export" }
