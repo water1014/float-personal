@@ -1876,6 +1876,7 @@ function CharArchiveView({
   const [name, setName] = useState(char.name || "");
   const [persona, setPersona] = useState(char.persona || "");
   const [personality, setPersonality] = useState(char.personality || "");
+  const [appearancePrompt, setAppearancePrompt] = useState(char.appearancePrompt || "");
   const [briefPersona, setBriefPersona] = useState(char.briefPersona || "");
   const [briefBusy, setBriefBusy] = useState(false);
   const [briefError, setBriefError] = useState("");
@@ -1936,10 +1937,11 @@ function CharArchiveView({
         name,
         persona,
         personality,
+        appearancePrompt,
         timeZone,
       },
     });
-  }, [isEditing, name, persona, personality, timeZone, char.id]);
+  }, [isEditing, name, persona, personality, appearancePrompt, timeZone, char.id]);
 
   // Listen for mascot fill events (unified)
   useEffect(() => {
@@ -1948,6 +1950,7 @@ function CharArchiveView({
       if (field === "name") setName(value);
       else if (field === "persona") setPersona(value);
       else if (field === "personality") setPersonality(value);
+      else if (field === "appearancePrompt") setAppearancePrompt(value);
       else if (field === "timeZone") {
         setTimeZone(value);
         setTimeZoneSearch(value);
@@ -1970,6 +1973,7 @@ function CharArchiveView({
     if (name !== (char.name || "")) return true;
     if (persona !== (char.persona || "")) return true;
     if (personality !== (char.personality || "")) return true;
+    if (appearancePrompt !== (char.appearancePrompt || "")) return true;
     if (briefPersona !== (char.briefPersona || "")) return true;
     if (timeZone !== (char.timeZone || "")) return true;
     if (avatar !== (char.avatar || null)) return true;
@@ -1996,6 +2000,7 @@ function CharArchiveView({
       setName(char.name || "");
       setPersona(char.persona || "");
       setPersonality(char.personality || "");
+      setAppearancePrompt(char.appearancePrompt || "");
       setBriefPersona(char.briefPersona || "");
       setBriefError("");
       setTimeZone(char.timeZone || "");
@@ -2060,6 +2065,7 @@ function CharArchiveView({
         name: name.trim() || char.name || "UNNAMED",
         persona,
         personality: personality.trim() || undefined,
+        appearancePrompt: appearancePrompt.trim() || undefined,
         briefPersona: trimmedBrief || undefined,
         // 简介变动才刷新时间戳；未动则保留原值（供「设定已更新」过期提示判断）
         briefPersonaUpdatedAt: trimmedBrief
@@ -2498,6 +2504,25 @@ function CharArchiveView({
                 />
               ) : (
                 <p className="char-archive-p whitespace-pre-wrap break-words">{personality}</p>
+              )}
+            </div>
+          )}
+
+          {/* NAI 外貌提示词：每次选择该角色文生图时自动注入 */}
+          {(isEditing || appearancePrompt.trim()) && (
+            <div className="char-log-entry mb-4 border-t border-dashed border-[#999] pt-3">
+              <div className="char-log-entry-header"><span>IMAGE APPEARANCE / 生图外貌设定</span></div>
+              <p className="ts-10 opacity-60 mt-1">仅用于 NovelAI 文生图，保存后每次为该角色生成图片都会自动加入提示词。建议写固定外貌，不要写当前场景或动作。</p>
+              {isEditing ? (
+                <AutoResizingTextarea
+                  value={appearancePrompt}
+                  onChange={setAppearancePrompt}
+                  placeholder="例如：1boy, young adult, silver short hair, blue eyes, pale skin, sharp facial features, tall, lean build..."
+                  minHeight={96}
+                  style={{ width: "100%", background: "color-mix(in srgb, var(--c-input) 50%, transparent)", border: "1px dashed #666", padding: 8, fontSize: "calc(12px*var(--app-text-scale,1))", lineHeight: 1.5, fontFamily: "inherit", marginTop: 8 }}
+                />
+              ) : (
+                <p className="char-archive-p whitespace-pre-wrap break-words">{appearancePrompt}</p>
               )}
             </div>
           )}
