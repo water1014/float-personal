@@ -878,6 +878,23 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getPhoneLocation(): String {
+            val fine = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val coarse = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (!fine && !coarse) {
+                runOnUiThread {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                        7103
+                    )
+                }
+                return JSONObject().put("ok", false).put("error", "location_permission_required")
+                    .put("message", "请在系统弹窗中允许 Float 使用位置信息，然后重新询问。").toString()
+            }
+            return PhoneLocationReader.read(this@MainActivity, 60).toString()
+        }
+
+        @JavascriptInterface
         fun listAlarms(): String = PhoneAlarmScheduler.list(this@MainActivity).toString()
 
         @JavascriptInterface
