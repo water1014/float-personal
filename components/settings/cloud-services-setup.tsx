@@ -27,6 +27,7 @@ import { connectPersonalPushCloud, deployPersonalPushCloud, isPersonalPushCloudA
 import { ensurePersonalPushSubscription, getOfflinePushState, markAccountPushSubscribed } from "@/lib/push-client";
 import { getWeixinCloudDeployedAt, markWeixinCloudDeployed, savePushCloudScheduled, saveWeixinCloudScheduled } from "@/lib/cloud-deploy-status";
 import { Input, Select } from "@/components/ui/form";
+import { getFloatPushServerUrl } from "@/lib/android-device";
 
 const SUPABASE_TOKENS_URL = "https://supabase.com/dashboard/account/tokens";
 
@@ -96,7 +97,9 @@ function readableResponseDetail(raw: string): string {
 async function callSupabaseAdmin<T>(payload: Record<string, unknown>): Promise<T> {
     let res: Response;
     try {
-        res = await fetch("/api/supabase-admin", {
+        const serverBase = getFloatPushServerUrl();
+        const endpoint = serverBase ? `${serverBase}/api/supabase-admin` : "/api/supabase-admin";
+        res = await fetch(endpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
