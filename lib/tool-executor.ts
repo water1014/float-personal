@@ -1191,10 +1191,17 @@ function executePhoneControlTool(call: ToolCall, context?: ToolExecutionContext)
             || call.name === "启动手机应用") {
             const validation = validatePhoneActionArgs(call.name, call.args);
             if (validation) return { name: call.name, success: false, error: validation };
+            if (!isPhoneControlEnabled()) {
+                return { name: call.name, success: false, error: "Android 无障碍服务尚未授权，无法发起手机操作。" };
+            }
+            const currentScreen = readPhoneScreen();
+            if (!currentScreen.available) {
+                return { name: call.name, success: false, error: "无法读取当前屏幕，手机操作未提交。" };
+            }
             const request: PhoneActionRequest = {
                 capabilityId: PHONE_CONTROL_CAPABILITY_ID,
                 actionName: call.name,
-                args: { ...call.args },
+                args: { ...call.args, expectedPackageName: currentScreen.packageName },
             };
             const summary = describePhoneAction(request);
             return {
@@ -1285,15 +1292,45 @@ export function approvePhoneActionRequest(request: PhoneActionRequest): ToolResu
     const validation = validatePhoneActionArgs(request.actionName, request.args);
     if (validation) return { name: request.actionName, success: false, error: validation };
     const args = request.args;
+    const currentScreen = readPhoneScreen();
+    if (!currentScreen.available) {
+        return { name: request.actionName, success: false, error: "无法重新确认当前屏幕，操作已取消。" };
+    }
+    const expectedPackage = typeof args.expectedPackageName === "string" ? args.expectedPackageName : "";
+    if (!expectedPackage || currentScreen.packageName !== expectedPackage) {
+        return { name: request.actionName, success: false, error: "当前前台应用已变化。为避免操作错应用，请重新读取屏幕后再发起请求。" };
+    }
     let success = false;
     switch (request.actionName) {
-        case "点击手机控件":
-            success = tapPhoneScreen(Number(args.x), Number(args.y));
+        case "点击手机控件": {
+            const x = Number(args.x), y = Number(args.y);
+            const hit = currentScreen.nodes.find(node => {
+                const [left, top, right, bottom] = node.bounds;
+                return node.clickable && x >= left && x <= right && y >= top && y <= bottom;
+            });
+            if (!hit) return { name: request.actionName, success: false, error: "目标位置当前不属于可点击控件，操作已取消。" };
+            const target = String(args.target || "").trim();
+            if (target && ![hit.text, hit.description].some(value => value.toLocaleLowerCase().includes(target.toLocaleLowerCase()))) {
+                return { name: request.actionName, success: false, error: "目标控件文字与当前屏幕不一致，操作已取消。" };
+            }
+            success = tapPhoneScreen(x, y);
             break;
-        case "滑动手机屏幕":
-            success = swipePhoneScreen(Number(args.x1), Number(args.y1), Number(args.x2), Number(args.y2), Number(args.durationMs) || 300);
+        }
+        case "滑动手机屏幕": {
+            const [x1, y1, x2, y2] = [Number(args.x1), Number(args.y1), Number(args.x2), Number(args.y2)];
+            const scrollRegion = currentScreen.nodes.find(node => {
+                const [left, top, right, bottom] = node.bounds;
+                return node.scrollable && x1 >= left && x1 <= right && y1 >= top && y1 <= bottom
+                    && x2 >= left && x2 <= right && y2 >= top && y2 <= bottom;
+            });
+            if (!scrollRegion) return { name: request.actionName, success: false, error: "滑动起点和终点不在同一个可滚动区域内，操作已取消。" };
+            success = swipePhoneScreen(x1, y1, x2, y2, Number(args.durationMs) || 300);
             break;
+        }
         case "在手机上输入文字":
+            if (!currentScreen.nodes.some(node => node.editable)) {
+                return { name: request.actionName, success: false, error: "当前页面没有可输入的编辑控件，操作已取消。" };
+            }
             success = typeIntoPhone(String(args.text));
             break;
         case "执行手机系统操作":
