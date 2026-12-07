@@ -451,15 +451,8 @@ export function AppMarketApp({ onClose, onOpenCustomApp, onInstallToDesktop, onN
     void refreshMarket();
   }, []);
 
-  // 云端市场同步失败改为一次性弹窗（同一条错误本次只弹一次），不再常驻横幅——自部署无云端时界面保持干净
-  const dismissedMarketErrorRef = useRef("");
-  useEffect(() => {
-    if (marketError && dismissedMarketErrorRef.current !== marketError) {
-      dismissedMarketErrorRef.current = marketError;
-      setErrorDialog({ title: "云端市场同步失败", message: marketError });
-    }
-  }, [marketError]);
-
+  // Background market refresh is optional. Keep failures inline so an offline
+  // market never interrupts the user with a modal while local apps remain usable.
   useEffect(() => {
     setInstalledActionError("");
   }, [selectedInstalledApp?.id]);
@@ -1099,6 +1092,14 @@ export function AppMarketApp({ onClose, onOpenCustomApp, onInstallToDesktop, onN
       </div>
 
       <main className="app-market-body">
+        {tab === "discover" && marketError ? (
+          <div className="app-market-error" role="status" style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+            <span style={{ flex: 1, minWidth: 0 }}>线上市场暂时无法同步：{marketError}</span>
+            <button type="button" className="app-market-secondary" onClick={() => void refreshMarket()} disabled={marketBusy}>
+              {marketBusy ? "重试中…" : "重试"}
+            </button>
+          </div>
+        ) : null}
         <input
           ref={fileRef}
           type="file"
