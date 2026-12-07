@@ -32,6 +32,8 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.webkit.WebViewAssetLoader
 import android.widget.Toast
 import org.json.JSONArray
@@ -59,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var assetLoader: WebViewAssetLoader
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var nativeBackCallback: OnBackInvokedCallback? = null
 
     private val startUrl: String
         get() = if (BuildConfig.LOCAL_UI) LOCAL_START_URL else SITE_URL
@@ -312,39 +315,47 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        // Android edge-swipe / system Back:
-        // Always navigate back inside Float. Never finish the Activity from an
-        // edge gesture: on vivo devices the left-edge swipe is the user's normal
-        // navigation gesture and must not unexpectedly close the app.
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (!::webView.isInitialized) return
-
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                    return
-                }
-
-                // SPA routers may keep navigation in the page history even when
-                // WebView's native history stack reports no entry.
-                webView.evaluateJavascript(
-                    "(function(){if(window.history && window.history.length > 1){window.history.back();return 'back';}return 'root';})()"
-                ) { result ->
-                    if (result == "\"root\"") {
-                        runOnUiThread {
-                            Toast.makeText(
-                                this@MainActivity,
-                                "已经在 Float 首页",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                }
-            }
-        })
+        // Android 13+ edge-back gestures are intercepted at the native
+        // OnBackInvokedDispatcher overlay priority. This is intentionally above
+        // WebView/default Activity handling so vivo's left-edge swipe cannot
+        // finish the Activity before Float gets a chance to navigate.
+        if (Build.VERSION.SDK_INT >= 33) {
+            val callback = OnBackInvokedCallback { navigateBackInsideFloat() }
+            nativeBackCallback = callback
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                callback
+            )
+        } else {
+            onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() = navigateBackInsideFloat()
+            })
+        }
 
         webView.loadUrl(consumeOpenUrl(intent) ?: startUrl)
         ensurePushService()
+    }
+
+    private fun navigateBackInsideFloat() {
+        if (!::webView.isInitialized) return
+
+        // First honor WebView's real navigation stack.
+        if (webView.canGoBack()) {
+            webView.goBack()
+            return
+        }
+
+        // Then ask the SPA router to pop its own route. Do not call finish()
+        // under any circumstances: reaching the home screen must keep Float open.
+        webView.evaluateJavascript(
+            "(function(){try{if(window.history && window.history.length > 1){window.history.back();return 'back';}}catch(e){}return 'root';})()"
+        ) { result ->
+            if (result == "\"root\"") {
+                runOnUiThread {
+                    Toast.makeText(this, "已经在 Float 首页", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -375,6 +386,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            nativeBackCallback?.let { callback ->
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
+            }
+            nativeBackCallback = null
+        }
         CookieManager.getInstance().flush()
         webView.destroy()
         super.onDestroy()
