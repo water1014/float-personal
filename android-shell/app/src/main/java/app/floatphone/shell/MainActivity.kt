@@ -201,6 +201,50 @@ class MainActivity : AppCompatActivity() {
                 if (!isSiteOrigin(pageUri)) return
                 view.evaluateJavascript("""
                     (function () {
+                      // Local APK runtime probe: reveal the actual DOM/CSS/Canvas state when the
+                      // splash fails, instead of treating a successful Gradle build as proof.
+                      if (window.__floatLocalProbeInstalled) return;
+                      window.__floatLocalProbeInstalled = true;
+                      window.addEventListener('error', function (event) {
+                        console.error('[FloatRuntimeProbe] window error', event.message, event.filename, event.lineno);
+                      });
+                      window.addEventListener('unhandledrejection', function (event) {
+                        console.error('[FloatRuntimeProbe] unhandled rejection', event.reason);
+                      });
+                      window.setTimeout(function () {
+                        var stage = document.querySelector('.splash-animation-stage');
+                        var canvas = document.querySelector('.splash-animation-canvas');
+                        var root = document.getElementById('__next') || document.body;
+                        var cssLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map(function (link) {
+                          return link.href + ' [' + link.sheet ? 'sheet' : 'no-sheet' + ']';
+                        });
+                        var cssCount = document.styleSheets.length;
+                        var stageStyle = stage ? getComputedStyle(stage) : null;
+                        var rect = stage ? stage.getBoundingClientRect() : null;
+                        var canvasRect = canvas ? canvas.getBoundingClientRect() : null;
+                        var canvasOk = false;
+                        try { canvasOk = !!(canvas && canvas.getContext && canvas.getContext('2d')); } catch (_) {}
+                        var info = [
+                          'Float local runtime diagnostic',
+                          'stylesheets: ' + cssCount,
+                          'stage: ' + (stage ? 'found' : 'missing'),
+                          'stage size: ' + (rect ? Math.round(rect.width) + ' x ' + Math.round(rect.height) : 'n/a'),
+                          'stage display: ' + (stageStyle ? stageStyle.display : 'n/a'),
+                          'canvas: ' + (canvas ? 'found' : 'missing') + ' / 2D: ' + canvasOk,
+                          'canvas size: ' + (canvasRect ? Math.round(canvasRect.width) + ' x ' + Math.round(canvasRect.height) : 'n/a'),
+                          'React root children: ' + (root ? root.children.length : 0),
+                          'CSS: ' + cssLinks.join(' | ')
+                        ].join('\\n');
+                        console.log('[FloatRuntimeProbe] ' + info);
+                        var panel = document.createElement('pre');
+                        panel.id = 'float-local-runtime-probe';
+                        panel.textContent = info;
+                        panel.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;max-height:42vh;overflow:auto;white-space:pre-wrap;word-break:break-all;padding:10px;background:#111;color:#fff;border:1px solid #ffcc00;border-radius:8px;font:11px/1.45 monospace;opacity:.94;';
+                        document.body.appendChild(panel);
+                        if (cssCount > 0 && stage && rect && rect.width > 0 && rect.height > 0 && canvasOk) {
+                          window.setTimeout(function () { panel.remove(); }, 9000);
+                        }
+                      }, 1600);
                       if (window.__floatNativeDownloadInstalled) return;
                       window.__floatNativeDownloadInstalled = true;
                       document.addEventListener('click', function (event) {
