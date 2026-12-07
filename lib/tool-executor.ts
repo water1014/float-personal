@@ -2594,48 +2594,81 @@ async function executeSendFileTool(call: ToolCall): Promise<ToolResult> {
 
     const args = call.args || {};
     const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
+    const inlineContent = typeof args.content === "string" ? args.content : null;
+    const inlineBase64 = typeof args.base64 === "string" ? args.base64.trim() : "";
     const fileType = typeof args.type === "string" ? args.type : "";
     const title = typeof args.title === "string" ? args.title.trim() : "";
-
-    if (!rawUrl) {
-        return { name: call.name, success: false, error: "缺少文件 URL", continueConversation: false };
-    }
+    const filename = typeof args.filename === "string" ? args.filename.trim() : "";
+    const mimeType = typeof args.mimeType === "string" ? args.mimeType.trim() : "application/octet-stream";
 
     const validTypes = ["audio", "image", "video", "file"] as const;
     const resolvedType = validTypes.includes(fileType as typeof validTypes[number])
         ? (fileType as typeof validTypes[number])
-        : inferMediaAttachmentType(rawUrl, title);
+        : inferMediaAttachmentType(rawUrl, filename || title);
 
     let finalUrl = rawUrl;
+    let finalTitle = filename || title;
 
-    if (/^https?:\/\//.test(rawUrl)) {
+    // Text files can be generated directly on-device. No temporary server or public URL is required.
+    if (inlineContent !== null) {
+        const bytes = new TextEncoder().encode(inlineContent);
+        if (bytes.byteLength > 2 * 1024 * 1024) {
+            return { name: call.name, success: false, error: "文本附件超过 2 MB，请拆分文件后发送。", continueConversation: false };
+        }
+        if (!finalTitle) finalTitle = "generated.txt";
+        const blob = new Blob([bytes], { type: mimeType || "text/plain;charset=utf-8" });
+        finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
+    } else if (inlineBase64) {
+        const normalized = inlineBase64.replace(/^data:[^,]*;base64,/i, "").replace(/\s/g, "");
+        if (normalized.length > 11 * 1024 * 1024) {
+            return { name: call.name, success: false, error: "二进制附件超过 8 MB，请压缩或拆分后发送。", continueConversation: false };
+        }
         try {
-            const res = await proxyFetch(rawUrl, { method: "GET" });
-            if (res.status >= 200 && res.status < 300) {
-                let blob: Blob;
-                try {
-                    const parsed = JSON.parse(res.text);
-                    if (parsed._binary && parsed.data) {
-                        const raw = Uint8Array.from(atob(parsed.data), c => c.charCodeAt(0));
-                        blob = new Blob([raw], { type: parsed.contentType || "application/octet-stream" });
-                    } else {
+            const binary = atob(normalized);
+            if (binary.length > 8 * 1024 * 1024) {
+                return { name: call.name, success: false, error: "二进制附件超过 8 MB，请压缩或拆分后发送。", continueConversation: false };
+            }
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            if (!finalTitle) finalTitle = "generated.bin";
+            const blob = new Blob([bytes], { type: mimeType });
+            finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
+        } catch {
+            return { name: call.name, success: false, error: "Base64 文件内容无效，未发送。", continueConversation: false };
+        }
+    } else if (rawUrl) {
+        if (/^https?:\/\//.test(rawUrl)) {
+            try {
+                const res = await proxyFetch(rawUrl, { method: "GET" });
+                if (res.status >= 200 && res.status < 300) {
+                    let blob: Blob;
+                    try {
+                        const parsed = JSON.parse(res.text);
+                        if (parsed._binary && parsed.data) {
+                            const raw = Uint8Array.from(atob(parsed.data), c => c.charCodeAt(0));
+                            blob = new Blob([raw], { type: parsed.contentType || "application/octet-stream" });
+                        } else {
+                            blob = new Blob([res.text], { type: "application/octet-stream" });
+                        }
+                    } catch {
                         blob = new Blob([res.text], { type: "application/octet-stream" });
                     }
-                } catch {
-                    blob = new Blob([res.text], { type: "application/octet-stream" });
+                    finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
                 }
-                finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
-            }
-        } catch { /* proxy failed — fall back to raw URL */ }
+            } catch { /* proxy failed — fall back to raw URL */ }
+        }
+        if (!finalTitle) finalTitle = title || rawUrl.split(/[?#]/)[0].split("/").pop() || "download";
+    } else {
+        return { name: call.name, success: false, error: "请提供 url、content 或 base64 文件内容。", continueConversation: false };
     }
 
     return {
         name: call.name,
         success: true,
-        data: `文件已发送：${title || rawUrl}`,
+        data: `文件已发送：${finalTitle || "附件"}`,
         continueConversation: true,
         persistToHistory: false,
-        mediaAttachments: [{ type: resolvedType, url: finalUrl, title: title || undefined }],
+        mediaAttachments: [{ type: resolvedType, url: finalUrl, title: finalTitle || undefined }],
     };
 }
 
