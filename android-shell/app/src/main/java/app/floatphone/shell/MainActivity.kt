@@ -742,6 +742,148 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
+        private fun hasCalendarPermission(): Boolean {
+            return ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+                && ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        }
+
+        private fun calendarPermissionResult(): String {
+            if (!hasCalendarPermission()) {
+                runOnUiThread {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+                        7102
+                    )
+                }
+                return JSONObject().put("ok", false).put("error", "calendar_permission_required")
+                    .put("message", "请在系统弹窗中允许 Float 访问日历，然后重新发起操作。").toString()
+            }
+            return ""
+        }
+
+        /** Read events from the Android system calendar. Times are Unix milliseconds. */
+        @JavascriptInterface
+        fun listSchedules(startMs: Long, endMs: Long): String {
+            calendarPermissionResult().takeIf { it.isNotBlank() }?.let { return it }
+            return runCatching {
+                val start = if (startMs > 0L) startMs else System.currentTimeMillis() - 30L * 86400000L
+                val end = if (endMs > start) endMs else System.currentTimeMillis() + 180L * 86400000L
+                val builder = android.content.ContentUris.appendId(
+                    android.content.ContentUris.appendId(
+                        android.content.ContentUris.withAppendedId(
+                            android.provider.CalendarContract.Instances.CONTENT_URI, start
+                        ), end
+                    ), 0L
+                )
+                val uri = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon()
+                    .appendPath(start.toString()).appendPath(end.toString()).build()
+                val rows = JSONArray()
+                contentResolver.query(
+                    uri,
+                    arrayOf(
+                        android.provider.CalendarContract.Instances.EVENT_ID,
+                        android.provider.CalendarContract.Instances.TITLE,
+                        android.provider.CalendarContract.Instances.DESCRIPTION,
+                        android.provider.CalendarContract.Instances.BEGIN,
+                        android.provider.CalendarContract.Instances.END,
+                        android.provider.CalendarContract.Instances.EVENT_LOCATION,
+                        android.provider.CalendarContract.Instances.ALL_DAY
+                    ),
+                    null, null, android.provider.CalendarContract.Instances.BEGIN + " ASC"
+                )?.use { cursor ->
+                    var count = 0
+                    while (cursor.moveToNext() && count < 300) {
+                        rows.put(JSONObject()
+                            .put("id", cursor.getLong(0))
+                            .put("title", cursor.getString(1) ?: "")
+                            .put("description", cursor.getString(2) ?: "")
+                            .put("startMs", cursor.getLong(3))
+                            .put("endMs", cursor.getLong(4))
+                            .put("location", cursor.getString(5) ?: "")
+                            .put("allDay", cursor.getInt(6) != 0))
+                        count++
+                    }
+                }
+                JSONObject().put("ok", true).put("events", rows).put("startMs", start).put("endMs", end).toString()
+            }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "calendar_query_failed").toString() }
+        }
+
+        /** Add a real event to the first writable visible Android calendar. */
+        @JavascriptInterface
+        fun addSchedule(title: String, description: String, startMs: Long, endMs: Long, location: String): String {
+            calendarPermissionResult().takeIf { it.isNotBlank() }?.let { return it }
+            if (title.isBlank() || startMs <= 0L || endMs <= startMs) {
+                return JSONObject().put("ok", false).put("error", "invalid_schedule").toString()
+            }
+            return runCatching {
+                var calendarId = -1L
+                contentResolver.query(
+                    android.provider.CalendarContract.Calendars.CONTENT_URI,
+                    arrayOf(android.provider.CalendarContract.Calendars._ID),
+                    android.provider.CalendarContract.Calendars.VISIBLE + "=1 AND " +
+                        android.provider.CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL + ">=?",
+                    arrayOf(android.provider.CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString()),
+                    android.provider.CalendarContract.Calendars.IS_PRIMARY + " DESC"
+                )?.use { if (it.moveToFirst()) calendarId = it.getLong(0) }
+                if (calendarId < 0L) return@runCatching JSONObject().put("ok", false).put("error", "no_writable_calendar").toString()
+                val values = ContentValues().apply {
+                    put(android.provider.CalendarContract.Events.CALENDAR_ID, calendarId)
+                    put(android.provider.CalendarContract.Events.TITLE, title.take(200))
+                    put(android.provider.CalendarContract.Events.DESCRIPTION, description.take(4000))
+                    put(android.provider.CalendarContract.Events.DTSTART, startMs)
+                    put(android.provider.CalendarContract.Events.DTEND, endMs)
+                    put(android.provider.CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+                    put(android.provider.CalendarContract.Events.EVENT_LOCATION, location.take(500))
+                    put(android.provider.CalendarContract.Events.HAS_ALARM, 1)
+                }
+                val eventUri = contentResolver.insert(android.provider.CalendarContract.Events.CONTENT_URI, values)
+                    ?: return@runCatching JSONObject().put("ok", false).put("error", "calendar_insert_failed").toString()
+                val eventId = android.content.ContentUris.parseId(eventUri)
+                val reminder = ContentValues().apply {
+                    put(android.provider.CalendarContract.Reminders.EVENT_ID, eventId)
+                    put(android.provider.CalendarContract.Reminders.MINUTES, 10)
+                    put(android.provider.CalendarContract.Reminders.METHOD, android.provider.CalendarContract.Reminders.METHOD_ALERT)
+                }
+                runCatching { contentResolver.insert(android.provider.CalendarContract.Reminders.CONTENT_URI, reminder) }
+                JSONObject().put("ok", true).put("id", eventId).put("message", "已写入系统日历，并设置提前 10 分钟提醒").toString()
+            }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "calendar_insert_failed").toString() }
+        }
+
+        /** Update an existing event by the stable event ID returned from listSchedules. */
+        @JavascriptInterface
+        fun changeSchedule(eventId: Long, title: String, description: String, startMs: Long, endMs: Long, location: String): String {
+            calendarPermissionResult().takeIf { it.isNotBlank() }?.let { return it }
+            if (eventId <= 0L || title.isBlank() || startMs <= 0L || endMs <= startMs) {
+                return JSONObject().put("ok", false).put("error", "invalid_schedule").toString()
+            }
+            return runCatching {
+                val values = ContentValues().apply {
+                    put(android.provider.CalendarContract.Events.TITLE, title.take(200))
+                    put(android.provider.CalendarContract.Events.DESCRIPTION, description.take(4000))
+                    put(android.provider.CalendarContract.Events.DTSTART, startMs)
+                    put(android.provider.CalendarContract.Events.DTEND, endMs)
+                    put(android.provider.CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+                    put(android.provider.CalendarContract.Events.EVENT_LOCATION, location.take(500))
+                }
+                val uri = android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, eventId)
+                val changed = contentResolver.update(uri, values, null, null)
+                JSONObject().put("ok", changed > 0).put("id", eventId).put("changed", changed)
+                    .put("error", if (changed > 0) JSONObject.NULL else "event_not_found").toString()
+            }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "calendar_update_failed").toString() }
+        }
+
+        @JavascriptInterface
+        fun deleteSchedule(eventId: Long): String {
+            calendarPermissionResult().takeIf { it.isNotBlank() }?.let { return it }
+            if (eventId <= 0L) return JSONObject().put("ok", false).put("error", "invalid_event_id").toString()
+            return runCatching {
+                val uri = android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, eventId)
+                val deleted = contentResolver.delete(uri, null, null)
+                JSONObject().put("ok", deleted > 0).put("id", eventId).put("deleted", deleted)
+                    .put("error", if (deleted > 0) JSONObject.NULL else "event_not_found").toString()
+            }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "calendar_delete_failed").toString() }
+        }
+
         @JavascriptInterface
         fun saveFile(base64Data: String, requestedName: String, requestedMimeType: String): Boolean {
             return try {
