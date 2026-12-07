@@ -73,13 +73,16 @@ class MainActivity : AppCompatActivity() {
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
-                selectedTreeUri()?.let { old ->
-                    if (old != uri) runCatching {
-                        contentResolver.releasePersistableUriPermission(
-                            old, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                        )
+                getSharedPreferences("float_phone_access", MODE_PRIVATE)
+                    .getString("selected_tree_uri", null)
+                    ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    ?.let { old ->
+                        if (old != uri) runCatching {
+                            contentResolver.releasePersistableUriPermission(
+                                old, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            )
+                        }
                     }
-                }
                 getSharedPreferences("float_phone_access", MODE_PRIVATE)
                     .edit().putString("selected_tree_uri", uri.toString()).apply()
                 Toast.makeText(this, "文件夹授权已保存", Toast.LENGTH_SHORT).show()
