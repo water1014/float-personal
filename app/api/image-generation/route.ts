@@ -16,6 +16,7 @@ import {
   normalizeNovelAiSteps,
 } from "@/lib/novelai-image-config";
 
+export const runtime = "nodejs";
 export const maxDuration = 120;
 
 type ImageGenerationRequest = {
@@ -165,8 +166,8 @@ function extractFromObject(data: unknown): ExtractedImage | null {
 async function externalFetch(url: string, init: RequestInit): Promise<Response> {
   const dispatcher = getProxyDispatcher();
   return dispatcher
-    ? fetch(url, { ...init, dispatcher } as RequestInit & { dispatcher: Dispatcher })
-    : fetch(url, init);
+    ? fetch(url, { ...init, dispatcher, redirect: "error" } as RequestInit & { dispatcher: Dispatcher })
+    : fetch(url, { ...init, redirect: "error" });
 }
 
 async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: string }> {
