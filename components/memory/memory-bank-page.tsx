@@ -1,7 +1,7 @@
 "use client";
 
 import { Component, useState, useEffect, useCallback, type CSSProperties, type ReactNode } from "react";
-import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, type LucideIcon } from "lucide-react";
+import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, Pin, PinOff, type LucideIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { MemoryTimeline } from "./memory-timeline";
 import { Toggle } from "@/components/ui/form";
@@ -328,6 +328,20 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
         loadCharacterList();
     };
 
+    const handleToggleMemoryPin = async (entry: MemoryEntry) => {
+        const updated: MemoryEntry = {
+            ...entry,
+            updatedAt: new Date().toISOString(),
+            metadata: { ...entry.metadata, pinned: entry.metadata?.pinned !== true },
+        };
+        await saveMemoryEntry(updated);
+        const updateList = (items: MemoryEntry[]) => items.map(item => item.id === entry.id ? updated : item);
+        setCoreEntries(updateList);
+        setLongTermEntries(updateList);
+        setEntryMenuId(null);
+        showNotice(updated.metadata?.pinned ? "已置顶这条记忆" : "已取消置顶");
+    };
+
     const handleClearEntries = async (type: "core" | "long_term") => {
         if (!selectedCharId) return;
         await deleteCharacterMemoriesByType(selectedCharId, type);
@@ -571,9 +585,13 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
     const renderMemoryEntries = (type: MemoryEntry["type"], entries: MemoryEntry[], emptyText: string) => {
         const label = type === "core" ? "核心记忆" : "长期记忆";
         const normalizedQuery = memorySearchQuery.trim().toLocaleLowerCase();
-        const visibleEntries = normalizedQuery
+        const filteredEntries = normalizedQuery
             ? entries.filter(entry => entry.content.toLocaleLowerCase().includes(normalizedQuery))
             : entries;
+        const visibleEntries = [...filteredEntries].sort((a, b) =>
+            Number(b.metadata?.pinned === true) - Number(a.metadata?.pinned === true)
+            || b.createdAt.localeCompare(a.createdAt)
+        );
         return (
             <>
                 {entries.length > 0 && (
@@ -635,6 +653,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                             <div className="mem-report-head">
                                 <div className="flex items-center gap-2 min-w-0 flex-wrap">
                                     <span className="ts-11 text-secondary" style={{ letterSpacing: "1px" }}>[ DATE: {relativeTime(entry.createdAt)} ]</span>
+                                    {entry.metadata?.pinned === true && <span className="mem-origin-badge is-manual">置顶</span>}
                                     <span className="mem-origin-badge" title="本地计算的情绪坐标与记忆留存权重">{memorySignal.emotion.label} · {Math.round(memorySignal.retention * 100)}%</span>
                                     {entry.metadata?.unresolved === true && <span className="mem-origin-badge is-manual">待续</span>}
                                 </div>
@@ -655,6 +674,10 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                                         </button>
                                         {entryMenuId === entry.id && (
                                             <div className="mem-entry-menu" onClick={event => event.stopPropagation()}>
+                                                <button onClick={() => handleToggleMemoryPin(entry)}>
+                                                    {entry.metadata?.pinned === true ? <PinOff size={13} /> : <Pin size={13} />}
+                                                    <span>{entry.metadata?.pinned === true ? "取消置顶" : "置顶记忆"}</span>
+                                                </button>
                                                 <button onClick={() => openEditMemoryEditor(entry)}>
                                                     <Edit3 size={13} />
                                                     <span>编辑</span>
