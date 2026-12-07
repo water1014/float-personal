@@ -544,10 +544,11 @@ function buildOpenAICompatibleRequest(
     }
     return {
         url: buildChatCompletionsUrl(baseUrl),
-        headers: buildRequestHeaders(config, baseUrl),
+        headers: buildRequestHeaders(config, baseUrl, options.sessionId),
         body,
         providerKind: "openai-compatible",
         messagesForLog: messages.map(messageForLog),
+        ...(config.provider === "OpenCode Go" ? { serverProxy: true } : {}),
     };
 }
 
