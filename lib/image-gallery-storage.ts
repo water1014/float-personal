@@ -48,8 +48,12 @@ export function listImageGalleryItems(source?: ImageGallerySource): ImageGallery
 export function addImageGalleryItem(input: Omit<ImageGalleryItem, "id" | "createdAt"> & { createdAt?: number }): ImageGalleryItem {
   const items = readItems();
   // Avoid duplicate entries when the same message is re-processed.
-  const existing = items.find(item => item.mediaRef === input.mediaRef && item.source === input.source && item.sessionId === input.sessionId);
-  if (existing) return existing;
+  const existing = items.find(item => item.mediaRef === input.mediaRef && item.source === input.source);
+  if (existing) {
+    const merged = { ...existing, ...input, id: existing.id, createdAt: existing.createdAt };
+    writeItems(items.map(item => item.id === existing.id ? merged : item));
+    return merged;
+  }
   const item: ImageGalleryItem = {
     ...input,
     id: `gallery_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
