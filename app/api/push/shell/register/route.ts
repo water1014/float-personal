@@ -39,16 +39,41 @@ export async function POST(request: Request) {
     if (!/^[a-f0-9-]{36}$/i.test(deviceId) || !/^[A-Za-z0-9_-]{40,100}$/.test(token)) {
       return NextResponse.json({ ok: false, error: "invalid_device_credentials" }, { status: 400 });
     }
-    const result = await supabaseRestFetch("push_shell_devices", {
-      method: "POST",
-      headers: { Prefer: "resolution=merge-duplicates" },
-      body: JSON.stringify([{
-        device_id: deviceId,
-        token_hash: hashToken(token),
-        last_seen_at: new Date().toISOString(),
-      }]),
-    });
-    if (!result.ok) return NextResponse.json({ ok: false, error: "device_registration_failed" }, { status: 503 });
+    const known = await supabaseRestFetch<{ token_hash: string }[]>(
+      `push_shell_devices?device_id=eq.${encodeURIComponent(deviceId)}&select=token_hash&limit=1`,
+    );
+    if (!known.ok) return NextResponse.json({ ok: false, error: "device_registration_failed" }, { status: 503 });
+    const presentedHash = Buffer.from(hashToken(token), "hex");
+    if (known.data[0]) {
+      const storedHash = Buffer.from(known.data[0].token_hash, "hex");
+      if (storedHash.length !== presentedHash.length || !timingSafeEqual(storedHash, presentedHash)) {
+        return NextResponse.json({ ok: false, error: "device_auth_failed" }, { status: 401 });
+      }
+      await supabaseRestFetch(`push_shell_devices?device_id=eq.${encodeURIComponent(deviceId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ last_seen_at: new Date().toISOString() }),
+      });
+    } else {
+      const result = await supabaseRestFetch("push_shell_devices", {
+        method: "POST",
+        body: JSON.stringify([{
+          device_id: deviceId,
+          token_hash: hashToken(token),
+          last_seen_at: new Date().toISOString(),
+        }]),
+      });
+      if (!result.ok) {
+        // A concurrent first registration may have inserted the same UUID.
+        const raced = await supabaseRestFetch<{ token_hash: string }[]>(
+          `push_shell_devices?device_id=eq.${encodeURIComponent(deviceId)}&select=token_hash&limit=1`,
+        );
+        const racedHash = raced.ok ? raced.data[0]?.token_hash : null;
+        const bytes = racedHash ? Buffer.from(racedHash, "hex") : Buffer.alloc(0);
+        if (bytes.length !== presentedHash.length || !timingSafeEqual(bytes, presentedHash)) {
+          return NextResponse.json({ ok: false, error: "device_registration_failed" }, { status: 503 });
+        }
+      }
+    }
     const subscription = await supabaseRestFetch("push_subscriptions", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates" },
