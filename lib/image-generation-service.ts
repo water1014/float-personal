@@ -521,7 +521,7 @@ async function generateNovelAiDirect(params: {
 
   const { width, height } = getNovelAiResolution(preset.resolution);
 
-  const origin = baseUrl.trim().replace(/\\/+$/, "") || "https://image.novelai.net";
+  const origin = baseUrl.trim().replace(/\/+$/, "") || "https://image.novelai.net";
   const url = `${origin}/ai/generate-image`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
@@ -708,7 +708,7 @@ export async function fetchNovelAiModels(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
-    const origin = baseUrl.trim().replace(/\\/+$/, "") || "https://image.novelai.net";
+    const origin = baseUrl.trim().replace(/\/+$/, "") || "https://image.novelai.net";
     const res = await fetch(`${origin}/user/data`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
