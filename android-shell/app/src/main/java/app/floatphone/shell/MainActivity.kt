@@ -216,7 +216,7 @@ class MainActivity : AppCompatActivity() {
                         var canvas = document.querySelector('.splash-animation-canvas');
                         var root = document.getElementById('__next') || document.body;
                         var cssLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map(function (link) {
-                          return link.href + ' [' + link.sheet ? 'sheet' : 'no-sheet' + ']';
+                          return link.href + ' [' + (link.sheet ? 'sheet' : 'no-sheet') + ']';
                         });
                         var cssCount = document.styleSheets.length;
                         var stageStyle = stage ? getComputedStyle(stage) : null;
