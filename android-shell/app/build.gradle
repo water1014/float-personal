@@ -31,6 +31,13 @@ android {
     compileSdk 36
 
     defaultConfig {
+        // Next.js static export stores runtime JS/CSS under _next/. Android's
+        // default AAPT asset filter silently drops underscore-prefixed folders.
+        // Keep the normal ignores, but remove the <dir>_* rule so the app ships
+        // the React chunks and stylesheets required to hydrate the local UI.
+        aaptOptions {
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
         applicationId "app.floatphone.shell"
         minSdk 26
         targetSdk 34
