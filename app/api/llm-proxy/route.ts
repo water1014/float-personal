@@ -91,14 +91,18 @@ export async function POST(request: Request) {
         const incomingHeaders = payload.headers && typeof payload.headers === "object"
             ? payload.headers as Record<string, unknown>
             : {};
+        const authorization = typeof incomingHeaders.Authorization === "string"
+            ? incomingHeaders.Authorization.trim()
+            : "";
+        if (!authorization.startsWith("Bearer ") || authorization.length > 2055) {
+            return jsonError(request, { error: "缺少有效的 OpenCode Go API Key" }, 401);
+        }
+
         const headers = new Headers({
             "Content-Type": "application/json",
             "User-Agent": "Float-AI-Virtual-Phone/1.0",
+            "Authorization": authorization,
         });
-
-        if (typeof incomingHeaders.Authorization === "string" && incomingHeaders.Authorization.length <= 2048) {
-            headers.set("Authorization", incomingHeaders.Authorization);
-        }
         if (typeof incomingHeaders["x-opencode-session"] === "string") {
             const sessionId = incomingHeaders["x-opencode-session"].trim();
             if (sessionId && sessionId.length <= 200 && !/[\r\n]/.test(sessionId)) {
