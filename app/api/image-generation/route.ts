@@ -170,6 +170,24 @@ async function externalFetch(url: string, init: RequestInit): Promise<Response> 
     : fetch(url, { ...init, redirect: "error" });
 }
 
+
+
+async function withExternalFetchTimeout<T>(
+  url: string,
+  init: RequestInit,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 120_000);
+  try {
+    const response = await externalFetch(url, { ...init, signal: controller.signal });
+    // Keep the timeout active while consuming the body, not just until headers arrive.
+    return await consume(response);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: string }> {
   const parsed = new URL(url);
   if (parsed.protocol !== "https:") throw new Error("代理返回的图片链接必须使用 HTTPS");
@@ -294,38 +312,31 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
         headers["Content-Type"] = "application/json";
         requestBody = JSON.stringify({ model, prompt: compatiblePrompt, size: compatibleSize, n: 1 });
       }
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 120_000);
-      let res: Response;
-      try {
-        res = await externalFetch(url, {
-          method: "POST",
-          headers,
-          body: requestBody,
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeout);
-      }
-      if (!res.ok) {
-        const detail = await res.text().catch(() => "");
-        return { status: 502, body: { error: `OpenAI 兼容生图代理失败 ${res.status}: ${detail.slice(0, 600)}` } };
-      }
-      const contentType = (res.headers.get("content-type") || "").toLowerCase();
-      if (contentType.startsWith("image/")) {
-        const buffer = Buffer.from(await res.arrayBuffer());
-        return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
-      }
-      const json = await res.json().catch(() => null);
-      const extracted = extractFromObject(json);
-      if (!extracted) {
-        return { status: 502, body: { error: "代理响应中没有识别到图片，请确认接口返回 OpenAI 图片格式（data[].b64_json 或 url）" } };
-      }
-      if (extracted.kind === "url") {
-        const image = await fetchImageUrl(extracted.url);
-        return { status: 200, body: { b64: image.b64, mimeType: image.mimeType, revisedPrompt: extracted.revisedPrompt } };
-      }
-      return { status: 200, body: { b64: extracted.b64, mimeType: extracted.mimeType || "image/png", revisedPrompt: extracted.revisedPrompt } };
+      return await withExternalFetchTimeout(url, {
+        method: "POST",
+        headers,
+        body: requestBody,
+      }, async (res) => {
+        if (!res.ok) {
+          const detail = await res.text().catch(() => "");
+          return { status: 502, body: { error: `OpenAI 兼容生图代理失败 ${res.status}: ${detail.slice(0, 600)}` } };
+        }
+        const contentType = (res.headers.get("content-type") || "").toLowerCase();
+        if (contentType.startsWith("image/")) {
+          const buffer = Buffer.from(await res.arrayBuffer());
+          return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
+        }
+        const json = await res.json().catch(() => null);
+        const extracted = extractFromObject(json);
+        if (!extracted) {
+          return { status: 502, body: { error: "代理响应中没有识别到图片，请确认接口返回 OpenAI 图片格式（data[].b64_json 或 url）" } };
+        }
+        if (extracted.kind === "url") {
+          const image = await fetchImageUrl(extracted.url);
+          return { status: 200, body: { b64: image.b64, mimeType: image.mimeType, revisedPrompt: extracted.revisedPrompt } };
+        }
+        return { status: 200, body: { b64: extracted.b64, mimeType: extracted.mimeType || "image/png", revisedPrompt: extracted.revisedPrompt } };
+      });
     }
 
     const { width, height } = getNovelAiResolution(input.size);
@@ -366,46 +377,39 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
       parameters,
     });
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
-    let res: Response;
-    try {
-      res = await externalFetch(url, { method: "POST", headers, body, signal: controller.signal });
-    } finally {
-      clearTimeout(timeout);
-    }
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      return { status: 502, body: { error: `NovelAI 生图失败 ${res.status}: ${errText.slice(0, 600)}` } };
-    }
-
-    const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    const buffer = Buffer.from(await res.arrayBuffer());
-
-    // NovelAI 原生返回的是 zip 压缩包（内含 png）
-    if (contentType.includes("zip") || buffer.slice(0, 4).toString("hex") === "504b0304") {
-      const zip = await JSZip.loadAsync(buffer);
-      const files = Object.keys(zip.files);
-      const pngFilename = files.find(f => f.endsWith(".png")) || files[0];
-      if (!pngFilename) {
-        return { status: 502, body: { error: "NovelAI 返回的 ZIP 压缩包内未找到图片文件" } };
+    return await withExternalFetchTimeout(url, { method: "POST", headers, body }, async (res) => {
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return { status: 502, body: { error: `NovelAI 生图失败 ${res.status}: ${errText.slice(0, 600)}` } };
       }
-      const imageBuffer = await zip.files[pngFilename].async("nodebuffer");
-      return {
-        status: 200,
-        body: {
-          b64: imageBuffer.toString("base64"),
-          mimeType: "image/png",
-        },
-      };
-    }
 
-    if (contentType.startsWith("image/")) {
-      return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
-    }
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      const buffer = Buffer.from(await res.arrayBuffer());
 
-    return { status: 502, body: { error: `NovelAI 返回了未知格式的响应 (${contentType || "unknown"})` } };
+      // NovelAI 原生返回的是 zip 压缩包（内含 png）
+      if (contentType.includes("zip") || buffer.slice(0, 4).toString("hex") === "504b0304") {
+        const zip = await JSZip.loadAsync(buffer);
+        const files = Object.keys(zip.files);
+        const pngFilename = files.find(f => f.endsWith(".png")) || files[0];
+        if (!pngFilename) {
+          return { status: 502, body: { error: "NovelAI 返回的 ZIP 压缩包内未找到图片文件" } };
+        }
+        const imageBuffer = await zip.files[pngFilename].async("nodebuffer");
+        return {
+          status: 200,
+          body: {
+            b64: imageBuffer.toString("base64"),
+            mimeType: "image/png",
+          },
+        };
+      }
+
+      if (contentType.startsWith("image/")) {
+        return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
+      }
+
+      return { status: 502, body: { error: `NovelAI 返回了未知格式的响应 (${contentType || "unknown"})` } };
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const status = message.toLowerCase().includes("abort") ? 504 : 502;
@@ -454,45 +458,38 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
       });
     }
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
-    let res: Response;
-    try {
-      res = await externalFetch(url, { method: "POST", headers, body, signal: controller.signal });
-    } finally {
-      clearTimeout(timeout);
-    }
+    return await withExternalFetchTimeout(url, { method: "POST", headers, body }, async (res) => {
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return { status: 502, body: { error: `生图 API 错误 ${res.status}: ${errText.slice(0, 600)}` } };
+      }
 
-    const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      return { status: 502, body: { error: `生图 API 错误 ${res.status}: ${errText.slice(0, 600)}` } };
-    }
+      if (contentType.startsWith("image/")) {
+        const buffer = Buffer.from(await res.arrayBuffer());
+        return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
+      }
 
-    if (contentType.startsWith("image/")) {
-      const buffer = Buffer.from(await res.arrayBuffer());
-      return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
-    }
+      const json = await res.json();
+      const extracted = extractFromObject(json);
+      if (!extracted) {
+        return { status: 502, body: { error: `生图 API 返回中没有找到图片字段：${JSON.stringify(Object.keys(json || {})).slice(0, 200)}` } };
+      }
 
-    const json = await res.json();
-    const extracted = extractFromObject(json);
-    if (!extracted) {
-      return { status: 502, body: { error: `生图 API 返回中没有找到图片字段：${JSON.stringify(Object.keys(json || {})).slice(0, 200)}` } };
-    }
+      if (extracted.kind === "url") {
+        const downloaded = await fetchImageUrl(extracted.url);
+        return { status: 200, body: { ...downloaded, revisedPrompt: extracted.revisedPrompt } };
+      }
 
-    if (extracted.kind === "url") {
-      const downloaded = await fetchImageUrl(extracted.url);
-      return { status: 200, body: { ...downloaded, revisedPrompt: extracted.revisedPrompt } };
-    }
-
-    return {
-      status: 200,
-      body: {
-        b64: extracted.b64,
-        mimeType: extracted.mimeType || "image/png",
-        revisedPrompt: extracted.revisedPrompt,
-      },
-    };
+      return {
+        status: 200,
+        body: {
+          b64: extracted.b64,
+          mimeType: extracted.mimeType || "image/png",
+          revisedPrompt: extracted.revisedPrompt,
+        },
+      };
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const status = message.toLowerCase().includes("abort") ? 504 : 502;
