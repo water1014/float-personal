@@ -48,11 +48,14 @@ export type MemoryDecaySnapshot = {
 export function getMemoryDecaySnapshot(entry: MemoryEntry, now = Date.now()): MemoryDecaySnapshot {
   const meta = entry.metadata ?? {};
   const stored = meta.emotion && typeof meta.emotion === "object" ? meta.emotion as Record<string, unknown> : {};
+  // Older memories may predate emotion metadata. Infer their signal locally
+  // from the saved text so existing archives benefit without a migration.
+  const inferredEmotion = analyzeMemoryEmotion(entry.content);
   const emotion = {
-    valence: finite(stored.valence, 0),
-    arousal: Math.max(0, Math.min(1, finite(stored.arousal, 0.2))),
-    intensity: Math.max(0, Math.min(1, finite(stored.intensity, 0.15))),
-    label: typeof stored.label === "string" ? stored.label : "平静",
+    valence: finite(stored.valence, inferredEmotion.valence),
+    arousal: Math.max(0, Math.min(1, finite(stored.arousal, inferredEmotion.arousal))),
+    intensity: Math.max(0, Math.min(1, finite(stored.intensity, inferredEmotion.intensity))),
+    label: typeof stored.label === "string" ? stored.label : inferredEmotion.label,
   };
   const ageDays = Math.max(0, (now - new Date(entry.createdAt).getTime()) / 86400000);
   const importance = Math.max(0, Math.min(1, finite(entry.importance, 0.5)));
