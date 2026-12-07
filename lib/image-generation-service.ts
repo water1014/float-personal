@@ -703,7 +703,12 @@ export async function fetchNovelAiModels(
 ): Promise<string[]> {
   const token = apiKey.trim();
   if (!token) throw new Error("请先填写 API Key / Token。");
-  if (protocol === "openai-compatible") return [...NOVELAI_COMMON_MODELS];
+  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
+  // Third-party relays often disable browser CORS. Do not mistake that for an
+  // invalid token; use the built-in model names and let server-side test generation verify connectivity.
+  if (protocol === "openai-compatible" || (normalizedBaseUrl && normalizedBaseUrl !== "https://image.novelai.net")) {
+    return [...NOVELAI_COMMON_MODELS];
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
