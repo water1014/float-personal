@@ -30,7 +30,6 @@ object PhoneLocationReader {
         val result = AtomicReference<Location?>(null)
         val latch = CountDownLatch(1)
         val listeners = mutableListOf<LocationListener>()
-        val now = System.currentTimeMillis()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             providers.forEach { provider ->
