@@ -954,7 +954,7 @@ class MainActivity : AppCompatActivity() {
             }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "query_failed").toString() }
         }
 
-        /** Network metadata. Wi-Fi SSID is redacted by Android unless location permission is granted. */
+        /** Network metadata. SSID may be redacted by Android privacy controls. */
         @SuppressLint("MissingPermission")
         @JavascriptInterface
         fun getNetworkInfo(): String {
@@ -965,16 +965,20 @@ class MainActivity : AppCompatActivity() {
                 val links = network?.let { manager.getLinkProperties(it) }
                 var wifiName = ""
                 var wifiSignal = -1
-                if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true) {
-                    val wifi = caps.transportInfo as? android.net.wifi.WifiInfo
+                val isWifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+                if (isWifi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    // transportInfo is only available from Android 10; OEMs may still redact it.
+                    val wifi = runCatching { caps.transportInfo as? android.net.wifi.WifiInfo }.getOrNull()
                     wifiName = wifi?.ssid.orEmpty().removePrefix("\"").removeSuffix("\"")
                         .takeUnless { it.equals("<unknown ssid>", true) }.orEmpty()
                     wifiSignal = wifi?.rssi ?: -1
                 }
-                val ip = links?.linkAddresses?.firstOrNull { it.address is java.net.Inet4Address }?.address?.hostAddress.orEmpty()
+                val ip = links?.linkAddresses
+                    ?.firstOrNull { it.address is java.net.Inet4Address }
+                    ?.address?.hostAddress.orEmpty()
                 JSONObject().put("ok", true)
                     .put("transport", when {
-                        caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+                        isWifi -> "wifi"
                         caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
                         caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
                         else -> "unknown"
@@ -982,9 +986,13 @@ class MainActivity : AppCompatActivity() {
                     .put("wifiName", wifiName)
                     .put("wifiSignalDbm", wifiSignal)
                     .put("ip", ip)
-                    .put("ssidPermissionRequired", wifiName.isBlank() && caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
+                    .put("ssidPermissionRequired", isWifi && wifiName.isBlank())
                     .toString()
-            }.getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "network_unavailable").toString() }
+            }.getOrElse {
+                JSONObject().put("ok", false)
+                    .put("error", it.message ?: "network_unavailable")
+                    .toString()
+            }
         }
 
         /** Current ringer/DND and media stream levels, normalized to 0..100. */
