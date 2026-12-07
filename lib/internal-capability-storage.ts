@@ -90,7 +90,7 @@ const PHONE_ALARM_CHANGE_SCHEMA = JSON.stringify({
         repeatDays: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 } },
         enabled: { type: "boolean" },
     },
-    required: ["id", "label", "hour", "minute"],
+    required: ["id", "label", "hour", "minute", "repeatDays", "enabled"],
 });
 const PHONE_ALARM_DELETE_SCHEMA = JSON.stringify({
     type: "object",
