@@ -88,6 +88,8 @@ import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
 import { emitChatPluginEvent, getChatPluginHookBus, runChatPluginTransform } from "@/lib/chat-plugin-hooks";
 import { CHAT_PLUGIN_TOAST_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
 import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
+import { storeMediaBlob } from "@/lib/media-cache-storage";
+import { extractChatFileText, buildChatFilePrompt } from "@/lib/chat-file-utils";
 
 // ── Call system message detection ──────────────────────────
 // Call messages are stored with user/assistant role for correct prompt alternation,
@@ -683,6 +685,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onStartVideoCall: () => void;
     onStartVoiceCall: () => void;
     onSendText: (text: string, options?: { autoReply?: boolean }) => boolean;
+    onSendFile: (file: File) => void;
     onStopGeneration: () => void;
     onTriggerAIResponse: () => void;
 	onSendSticker: (name: string, url?: string) => void;
@@ -714,12 +717,14 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onStartVideoCall,
     onStartVoiceCall,
     onSendText,
+    onSendFile,
     onStopGeneration,
     onTriggerAIResponse,
     onSendSticker,
 }, ref) {
     const [inputText, setInputText] = useState("");
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
     // 表情包搜索联想：ESC/失焦置 true 隐藏，输入变化重新开启
     const [suggestClosed, setSuggestClosed] = useState(false);
     // 围观群/被禁言：输入与富媒体入口全部锁定，只留线下切换和生成按钮
@@ -776,6 +781,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     );
     const suggestEnabled = !inputLocked && !panelOpen && !suggestClosed && inputText.trim().length > 0;
     const plusMenuItems = [
+        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v20h16V8z" /><path d="M14 2v6h6" /><path d="M8 13h8M8 17h8" /></svg>, label: "发送文件", onClick: () => fileInputRef.current?.click() },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>, label: "照片墙", onClick: () => onOpenRichModal("photo") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="7" y1="8" x2="17" y2="8" /><line x1="7" y1="12" x2="14" y2="12" /><line x1="7" y1="16" x2="11" y2="16" /></svg>, label: "文字图片", onClick: () => onOpenRichModal("text_photo") },
         { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "系统指令", onClick: () => onOpenRichModal("system_instruction") },
@@ -836,6 +842,17 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     onClose={() => setSuggestClosed(true)}
                 />
             )}
+            <input
+                ref={fileInputRef}
+                type="file"
+                hidden
+                accept="*/*"
+                onChange={event => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) onSendFile(file);
+                }}
+            />
             <textarea
                 ref={textareaRef}
                 rows={1}
@@ -3514,6 +3531,38 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         };
         updateMessageMediaData(msg.id, updatedData);
         return { ...msg, mediaData: updatedData };
+    };
+
+    const handleSendChatFile = async (file: File) => {
+        if (!ensureGroupSpeakPermission()) return;
+        if (isGenerating) {
+            showChatToast("请先等待对方回复");
+            return;
+        }
+        if (file.size > 25 * 1024 * 1024) {
+            showChatToast("单个文件不能超过 25 MB");
+            return;
+        }
+        try {
+            const extracted = await extractChatFileText(file);
+            const category = file.type.startsWith("image/") ? "image"
+                : file.type.startsWith("audio/") ? "audio"
+                : file.type.startsWith("video/") ? "video" : "file";
+            const ref = await storeMediaBlob(file, file.type || "application/octet-stream", category);
+            const promptContent = buildChatFilePrompt(file.name, file.size, extracted);
+            const sent = sendRichMessage("media_file", {
+                fileType: category,
+                fileName: file.name,
+                label: file.type || "文件",
+            }, promptContent, ref);
+            if (!sent) {
+                const { deleteMediaRef } = await import("@/lib/media-cache-storage");
+                await deleteMediaRef(ref);
+            }
+            onClosePanels();
+        } catch (error) {
+            showChatToast(error instanceof Error ? error.message : "文件读取失败");
+        }
     };
 
     const sendRichMessage = (mediaType: ChatMessage["mediaType"], mediaData: ChatMessage["mediaData"], content: string = "", mediaUrl?: string): boolean => {
@@ -6356,6 +6405,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onStartVideoCall={() => { cancelFollowUp(session.id); setShowPlusMenu(false); setCallInitiator("user"); setShowVideoCall(true); }}
                 onStartVoiceCall={() => { cancelFollowUp(session.id); setShowPlusMenu(false); setCallInitiator("user"); setShowVoiceCall(true); }}
                 onSendText={handleSendText}
+                onSendFile={handleSendChatFile}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={triggerAIResponse}
                 onSendSticker={(name, url) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url }); }}
