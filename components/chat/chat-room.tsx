@@ -58,8 +58,8 @@ import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { setChatActive } from "@/lib/music-action-queue";
 import { getMusicControlBridge } from "@/lib/music-control-bridge";
 import { findPlayableMatch, getNeteaseLyrics, getNeteaseSongDetail } from "@/lib/music-service";
-import { approveMemoryWriteRequest } from "@/lib/tool-executor";
-import type { MemoryWriteRequest, ToolResult } from "@/lib/tool-executor";
+import { approveMemoryWriteRequest, approvePhoneActionRequest } from "@/lib/tool-executor";
+import type { MemoryWriteRequest, PhoneActionRequest, ToolResult } from "@/lib/tool-executor";
 import { formatChatUiTime } from "@/lib/chat-time";
 import { parseActionTags } from "@/lib/action-parser";
 import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
@@ -555,6 +555,63 @@ function MemoryWriteRequestCard({
                     <button onClick={() => void onApprove(msg)} className="ui-btn ui-btn-primary flex-1">确认写入</button>
                     <button onClick={() => onIgnore(msg)} className="ui-btn ui-btn-outline flex-1">忽略</button>
                 </div>
+            ) : null}
+        </div>
+    );
+}
+
+function PhoneActionRequestCard({
+    msg,
+    onApprove,
+    onIgnore,
+}: {
+    msg: ChatMessage;
+    onApprove: (msg: ChatMessage) => void | Promise<void>;
+    onIgnore: (msg: ChatMessage) => void;
+}) {
+    const status = msg.mediaData?.phoneActionStatus || "pending";
+    const actionName = msg.mediaData?.phoneActionName || "手机操作";
+    let args: Record<string, unknown> = {};
+    try {
+        const parsed = JSON.parse(msg.mediaData?.phoneActionArgs || "{}");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed;
+    } catch {}
+    const labels: Record<string, string> = {
+        "点击手机控件": "点击屏幕控件",
+        "滑动手机屏幕": "滑动屏幕",
+        "在手机上输入文字": "输入文字",
+        "执行手机系统操作": "系统操作",
+        "启动手机应用": "启动应用",
+    };
+    const statusText = status === "approved" ? "已批准并执行" : status === "ignored" ? "已取消" : status === "failed" ? "执行失败" : "等待你确认";
+    return (
+        <div className="w-[290px] max-w-full rounded-2xl border border-[var(--c-border)] bg-[var(--c-card)]/95 backdrop-blur px-4 py-3 flex flex-col gap-3 ui-bubble-shadow">
+            <div className="flex items-center justify-between gap-3">
+                <span className="menu-label">手机操作请求</span>
+                <span className="menu-desc !mt-0 shrink-0">{statusText}</span>
+            </div>
+            <div className="rounded-xl bg-[var(--c-input)]/70 px-3 py-2">
+                <p className="text-sm font-medium">{labels[actionName] || actionName}</p>
+                {actionName === "点击手机控件" ? (
+                    <p className="mt-1 text-sm whitespace-pre-wrap">{String(args.target || "指定位置")} · 坐标 {String(args.x)}, {String(args.y)}</p>
+                ) : actionName === "滑动手机屏幕" ? (
+                    <p className="mt-1 text-sm">{String(args.description || "屏幕滑动")} · {String(args.x1)}, {String(args.y1)} → {String(args.x2)}, {String(args.y2)}</p>
+                ) : actionName === "在手机上输入文字" ? (
+                    <p className="mt-1 text-sm whitespace-pre-wrap break-words">{String(args.text || "")}</p>
+                ) : actionName === "执行手机系统操作" ? (
+                    <p className="mt-1 text-sm">{String(args.action || "")}</p>
+                ) : (
+                    <p className="mt-1 text-sm break-all">{String(args.appName || args.packageName || "")}</p>
+                )}
+            </div>
+            {status === "pending" ? (
+                <>
+                    <p className="text-xs leading-5 opacity-65">只有点击确认后，Float 才会向 Android 发送这项操作。请先核对目标和输入内容。</p>
+                    <div className="flex gap-2">
+                        <button onClick={() => void onApprove(msg)} className="ui-btn ui-btn-primary flex-1">确认执行</button>
+                        <button onClick={() => onIgnore(msg)} className="ui-btn ui-btn-outline flex-1">取消</button>
+                    </div>
+                </>
             ) : null}
         </div>
     );
@@ -3092,6 +3149,16 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 memoryRequestStatus: "pending",
             });
         }
+        const phonePending = results.find(result => result.pendingApproval && result.pendingPhoneAction);
+        if (phonePending?.pendingPhoneAction) {
+            throwIfGenerationStopped(guard);
+            const request = phonePending.pendingPhoneAction;
+            appendTransientMessage("system", `请求确认手机操作：${request.actionName}`, "phone_action_request", {
+                phoneActionName: request.actionName,
+                phoneActionArgs: JSON.stringify(request.args),
+                phoneActionStatus: "pending",
+            });
+        }
         for (const result of results) {
             for (const att of result.mediaAttachments || []) {
                 throwIfGenerationStopped(guard);
@@ -3150,6 +3217,40 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             },
         }));
         persistToolNotice("已忽略本次记忆写入");
+    };
+
+    const handleApprovePhoneAction = async (msg: ChatMessage) => {
+        if (msg.mediaType !== "phone_action_request" || !msg.mediaData?.phoneActionName) return;
+        persistHiddenToolResult("确认执行手机操作");
+        let args: Record<string, unknown> = {};
+        try {
+            const parsed = JSON.parse(msg.mediaData.phoneActionArgs || "{}");
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed;
+        } catch {
+            persistToolNotice("手机操作参数无效，未执行");
+            updateTransientMessage(msg.id, current => ({ ...current, mediaData: { ...current.mediaData, phoneActionStatus: "failed" } }));
+            return;
+        }
+        const result = approvePhoneActionRequest({
+            capabilityId: "phone_control",
+            actionName: msg.mediaData.phoneActionName,
+            args,
+        } as PhoneActionRequest);
+        updateTransientMessage(msg.id, current => ({
+            ...current,
+            mediaData: { ...current.mediaData, phoneActionStatus: result.success ? "approved" : "failed" },
+        }));
+        persistToolNotice(result.userNotice || (result.success ? "手机操作已执行" : (result.error || "手机操作失败")));
+    };
+
+    const handleIgnorePhoneAction = (msg: ChatMessage) => {
+        if (msg.mediaType !== "phone_action_request") return;
+        persistHiddenToolResult("取消手机操作");
+        updateTransientMessage(msg.id, current => ({
+            ...current,
+            mediaData: { ...current.mediaData, phoneActionStatus: "ignored" },
+        }));
+        persistToolNotice("已取消手机操作，未执行");
     };
 
     // Helper: transform stored system message to UI display text
@@ -5885,6 +5986,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     >
                                         {isSystemInstruction ? (
                                             <SystemInstructionCard content={msg.content} />
+                                        ) : msg.mediaType === "phone_action_request" ? (
+                                            <PhoneActionRequestCard msg={msg} onApprove={handleApprovePhoneAction} onIgnore={handleIgnorePhoneAction} />
                                         ) : msg.mediaType === "memory_write_request" ? (
                                             <MemoryWriteRequestCard
                                                 msg={msg}
