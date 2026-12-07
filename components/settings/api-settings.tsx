@@ -128,9 +128,12 @@ export function ApiSettings() {
                 .replace(/\/$/, "")
                 .replace(/\/(chat\/completions|completions|embeddings|messages)$/i, "");
             const modelsUrl = /\/models$/i.test(modelsBase) ? modelsBase : `${modelsBase}/models`;
-            const url = isGoogleNative
-                ? `${modelsUrl}?key=${encodeURIComponent(config.apiKey)}`
-                : modelsUrl;
+            const isOpenCodeGo = config.provider === "OpenCode Go";
+            const url = isOpenCodeGo
+                ? "/api/llm-proxy"
+                : isGoogleNative
+                    ? `${modelsUrl}?key=${encodeURIComponent(config.apiKey)}`
+                    : modelsUrl;
             const headers: Record<string, string> = { "Content-Type": "application/json" };
             if (!isGoogleNative) headers["Authorization"] = `Bearer ${config.apiKey}`;
 
@@ -322,6 +325,7 @@ export function ApiSettings() {
                                                 <option value="Zhipu">Zhipu (GLM)</option>
                                                 <option value="SiliconFlow">SiliconFlow</option>
                                                 <option value="TogetherAI">Together AI</option>
+                                                <option value="OpenCode Go">OpenCode Go 订阅</option>
                                                 <option value="Custom">自定义 (Custom)</option>
                                             </select>
                                         </div>
@@ -335,6 +339,11 @@ export function ApiSettings() {
                                                         中转站填 https://xxx/v1beta 走原生协议
                                                     </span>
                                                 )}
+                                                {config.provider === "OpenCode Go" && (
+                                                    <span style={{ color: "#888", marginLeft: 6, fontSize: "0.85em" }}>
+                                                        默认使用 OpenCode Go 官方 OpenAI 兼容端点
+                                                    </span>
+                                                )}
                                             </label>
                                             <Input
                                                 type="url"
@@ -345,7 +354,9 @@ export function ApiSettings() {
                                                         ? "https://api.example.com/v1"
                                                         : config.provider === "Google"
                                                             ? "https://your-proxy.example.com/v1beta"
-                                                            : "默认用官方端点，留空即可"
+                                                            : config.provider === "OpenCode Go"
+                                                                ? "https://opencode.ai/inference/go/openai/v1"
+                                                                : "默认用官方端点，留空即可"
                                                 }
                                             />
                                         </div>
