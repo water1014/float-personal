@@ -71,7 +71,15 @@ class MainActivity : AppCompatActivity() {
     // can always be escaped with Android back instead of trapping the WebView.
     private var lastSuccessfulMainFrameUrl: String? = null
     private var failedMainFrameUrl: String? = null
-    private val nativeHttpClient = OkHttpClient.Builder().build()
+    // OpenCode Go may take longer on larger diary/tool prompts. The OkHttp defaults
+    // are too aggressive for mobile networks; allow a full response window while
+    // keeping connection establishment bounded.
+    private val nativeHttpClient = OkHttpClient.Builder()
+        .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(240, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
     private val nativeHttpCalls = ConcurrentHashMap<String, okhttp3.Call>()
 
     private val startUrl: String
