@@ -130,7 +130,7 @@ export function PhoneResourcesApp({ onClose, onNotice, initialPage }: { onClose:
                 )}
 
                 {currentPage === "gallery" && (
-                    <ImageGalleryPage onBack={() => setCurrentPage("main")} />
+                    <ImageGalleryPage />
                 )}
 
                 {currentPage === "memory" && (
