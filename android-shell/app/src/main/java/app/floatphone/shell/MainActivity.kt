@@ -43,6 +43,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Float 小手机安卓壳：全屏 WebView + 受用户授权的原生手机能力。
@@ -62,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var assetLoader: WebViewAssetLoader
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var nativeBackCallback: OnBackInvokedCallback? = null
+    private val nativeHttpClient = OkHttpClient.Builder().build()
+    private val nativeHttpCalls = ConcurrentHashMap<String, okhttp3.Call>()
 
     private val startUrl: String
         get() = if (BuildConfig.LOCAL_UI) LOCAL_START_URL else SITE_URL
@@ -420,7 +427,135 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun sendNativeHttpEvent(event: JSONObject) {
+        runOnUiThread {
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('float:native-http',{detail:$event}));",
+                    null
+                )
+            }
+        }
+    }
+
     inner class ShellBridge {
+        /**
+         * Direct device-to-OpenCode Go HTTP transport. Requests are restricted to
+         * the official HTTPS Go API host/path; API keys never pass through our server.
+         */
+        @JavascriptInterface
+        fun requestOpenCodeHttp(
+            requestId: String,
+            method: String,
+            url: String,
+            headersJson: String,
+            body: String
+        ): Boolean {
+            val safeId = requestId.take(80).takeIf { it.matches(Regex("[A-Za-z0-9_.-]+")) } ?: return false
+            val safeMethod = method.uppercase()
+            if (safeMethod != "GET" && safeMethod != "POST") return false
+            if (body.toByteArray(Charsets.UTF_8).size > 16 * 1024 * 1024) return false
+
+            val target = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+            if (
+                !target.scheme.equals("https", ignoreCase = true)
+                || !target.host.equals("opencode.ai", ignoreCase = true)
+                || target.port !in listOf(-1, 443)
+                || !(target.path ?: "").startsWith("/inference/go/")
+                || target.userInfo != null
+            ) return false
+
+            val headerValues = runCatching { JSONObject(headersJson) }.getOrNull() ?: return false
+            if (headersJson.length > 32768) return false
+            val requestBuilder = Request.Builder().url(url)
+            val forbiddenHeaders = setOf(
+                "host", "content-length", "connection", "transfer-encoding",
+                "proxy-authorization", "proxy-connection", "cookie", "origin", "referer"
+            )
+            val iterator = headerValues.keys()
+            while (iterator.hasNext()) {
+                val name = iterator.next()
+                val value = headerValues.optString(name, "")
+                if (
+                    !name.matches(Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}"))
+                    || name.lowercase() in forbiddenHeaders
+                    || value.length > 8192
+                    || value.contains("\\r") || value.contains("\\n")
+                ) return false
+                requestBuilder.header(name, value)
+            }
+
+            val authorization = headerValues.optString("Authorization", "")
+            if (!authorization.startsWith("Bearer ") || authorization.length > 2055) return false
+
+            val request = if (safeMethod == "GET") {
+                requestBuilder.get().build()
+            } else {
+                val contentType = headerValues.optString("Content-Type", "application/json")
+                val mediaType = runCatching { contentType.toMediaType() }.getOrNull() ?: return false
+                requestBuilder.post(body.toRequestBody(mediaType)).build()
+            }
+
+            return try {
+                val call = nativeHttpClient.newCall(request)
+                nativeHttpCalls[safeId] = call
+                call.enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, error: java.io.IOException) {
+                        nativeHttpCalls.remove(safeId)
+                        if (!call.isCanceled()) {
+                            sendNativeHttpEvent(JSONObject()
+                                .put("requestId", safeId)
+                                .put("type", "error")
+                                .put("error", error.message ?: "网络连接失败"))
+                        }
+                    }
+
+                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                        response.use { result ->
+                            sendNativeHttpEvent(JSONObject()
+                                .put("requestId", safeId)
+                                .put("type", "headers")
+                                .put("status", result.code)
+                                .put("statusText", result.message)
+                                .put("contentType", result.header("Content-Type", "")))
+
+                            val input = result.body?.byteStream()
+                            if (input != null) {
+                                input.use { stream ->
+                                    val buffer = ByteArray(8192)
+                                    while (true) {
+                                        if (call.isCanceled()) break
+                                        val count = stream.read(buffer)
+                                        if (count < 0) break
+                                        val chunk = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
+                                        sendNativeHttpEvent(JSONObject()
+                                            .put("requestId", safeId)
+                                            .put("type", "chunk")
+                                            .put("data", chunk))
+                                    }
+                                }
+                            }
+                            if (!call.isCanceled()) {
+                                sendNativeHttpEvent(JSONObject()
+                                    .put("requestId", safeId)
+                                    .put("type", "done"))
+                            }
+                        }
+                        nativeHttpCalls.remove(safeId)
+                    }
+                })
+                true
+            } catch (_: Exception) {
+                nativeHttpCalls.remove(safeId)
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun cancelNativeHttp(requestId: String) {
+            val safeId = requestId.take(80)
+            nativeHttpCalls.remove(safeId)?.cancel()
+        }
         @JavascriptInterface
         fun getVersion(): String = VERSION
 
