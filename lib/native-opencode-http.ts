@@ -59,13 +59,22 @@ export function nativeOpenCodeFetch(
         settled = true;
         cleanup();
         reject(error);
-      } else {
+      } else if (!settled) {
+        settled = true;
         streamController?.error(error);
         cleanup();
       }
     };
     const stream = new ReadableStream<Uint8Array>({
       start(controller) { streamController = controller; },
+      // If the UI stops reading a response (for example, the user cancels
+      // generation or navigates away), stop the matching native OkHttp call too.
+      cancel() {
+        if (settled) return;
+        settled = true;
+        bridge.cancelNativeHttp?.(requestId);
+        cleanup();
+      },
     });
 
     const onEvent = (rawEvent: Event) => {
