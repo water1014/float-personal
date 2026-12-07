@@ -346,21 +346,20 @@ class MainActivity : AppCompatActivity() {
     private fun navigateBackInsideFloat() {
         if (!::webView.isInitialized) return
 
-        // First honor WebView's real navigation stack.
-        if (webView.canGoBack()) {
-            webView.goBack()
-            return
-        }
-
-        // Then ask the SPA router to pop its own route. Do not call finish()
-        // under any circumstances: reaching the home screen must keep Float open.
+        // Ask Float's React shell first. Its app/modal state lives in memory,
+        // not in WebView history, so history.length alone cannot tell whether
+        // the user is on the desktop or inside an opened app.
         webView.evaluateJavascript(
-            "(function(){try{if(window.history && window.history.length > 1){window.history.back();return 'back';}}catch(e){}return 'root';})()"
+            "(function(){try{var e=new CustomEvent('float:android-back',{detail:{handled:false}});window.dispatchEvent(e);return e.detail&&e.detail.handled?'handled':'unhandled';}catch(e){return 'unhandled';}})()"
         ) { result ->
-            if (result == "\"root\"") {
-                runOnUiThread {
-                    Toast.makeText(this, "已经在 Float 首页", Toast.LENGTH_SHORT).show()
-                }
+            if (result == "\"handled\"") return@evaluateJavascript
+
+            // Fall back to genuine document navigation only when Float has
+            // no in-memory layer to close. Never finish the Activity at root.
+            if (webView.canGoBack()) {
+                webView.goBack()
+            } else {
+                Toast.makeText(this, "已经在 Float 首页", Toast.LENGTH_SHORT).show()
             }
         }
     }
