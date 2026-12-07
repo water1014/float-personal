@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Accessibility, Activity, ArrowLeft, Bell, ChevronRight, Home, List, RefreshCw, Settings2, ShieldCheck, Smartphone } from "lucide-react";
+import { Accessibility, Activity, ArrowLeft, Bell, Home, List, RefreshCw, Settings2, ShieldCheck, Smartphone } from "lucide-react";
 import {
   isFloatAndroidShell,
   isPhoneControlEnabled,
