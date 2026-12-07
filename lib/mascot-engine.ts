@@ -706,6 +706,11 @@ export async function mascotChatWithTools(
 ): Promise<MascotToolResponse> {
     const apiConfig = requireMascotApiConfig();
 
+    // 不要静默丢弃图片：未开启图像识别时，明确告诉用户去启用对应配置。
+    if (historyHasImages(history) && apiConfig.enableImageRecognition !== true) {
+        throw new Error("小卷当前绑定的辅助 API 配置未开启「图像识别」。请到设置中的辅助 API 配置开启后，再重新发送照片。");
+    }
+
     const useNative = !!nativeToolProtocolForConfig(apiConfig);
     if (useNative) {
         return await callMascotNative(context, history, expandedPackageIds, { signal: options?.signal, callbacks: options?.callbacks });
