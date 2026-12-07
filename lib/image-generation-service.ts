@@ -773,7 +773,8 @@ export async function generateImageFromConfiguredApi(params: {
       ? loadCharacters().find(character => character.id === params.characterId)
       : undefined;
     const appearancePrompt = selectedCharacter?.appearancePrompt?.trim();
-    if (appearancePrompt) positiveParts.push(appearancePrompt);
+    // 从历史图片打开「修改提示词」时，完整提示词里可能已经包含外貌字段，避免重复拼接。
+    if (appearancePrompt && !description.includes(appearancePrompt)) positiveParts.push(appearancePrompt);
     if (description) positiveParts.push(description);
     const fullPrompt = positiveParts.join(", ");
 
