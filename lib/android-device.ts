@@ -235,27 +235,29 @@ export const revokePhoneFolder = (): boolean => {
 export const overwritePhoneFile = (documentId: string, base64Data: string): boolean =>
   window.AndroidShell?.overwriteDocument?.(documentId, base64Data) ?? false;
 
-export const getPhoneDeviceInfo = (): Record<string, unknown> => {
+type PhoneBridgeResult = Record<string, unknown> & { ok?: boolean; error?: unknown };
+
+export const getPhoneDeviceInfo = (): PhoneBridgeResult => {
   try { return JSON.parse(window.AndroidShell?.getDeviceInfo?.() || "{}"); }
   catch { return { ok: false, error: "invalid_response" }; }
 };
 
-export const getPhoneInstalledApps = (): Record<string, unknown> => {
+export const getPhoneInstalledApps = (): PhoneBridgeResult => {
   try { return JSON.parse(window.AndroidShell?.getInstalledApps?.() || "{}"); }
   catch { return { ok: false, error: "invalid_response" }; }
 };
 
-export const getPhoneNetworkInfo = (): Record<string, unknown> => {
+export const getPhoneNetworkInfo = (): PhoneBridgeResult => {
   try { return JSON.parse(window.AndroidShell?.getNetworkInfo?.() || "{}"); }
   catch { return { ok: false, error: "invalid_response" }; }
 };
 
-export const getPhoneSoundState = (): Record<string, unknown> => {
+export const getPhoneSoundState = (): PhoneBridgeResult => {
   try { return JSON.parse(window.AndroidShell?.getSoundState?.() || "{}"); }
   catch { return { ok: false, error: "invalid_response" }; }
 };
 
-export const setPhoneSoundState = (mode = "", dnd = "", stream = "", level = -1): Record<string, unknown> => {
+export const setPhoneSoundState = (mode = "", dnd = "", stream = "", level = -1): PhoneBridgeResult => {
   try { return JSON.parse(window.AndroidShell?.setSoundState?.(mode, dnd, stream, level) || "{}"); }
   catch { return { ok: false, error: "invalid_response" }; }
 };
