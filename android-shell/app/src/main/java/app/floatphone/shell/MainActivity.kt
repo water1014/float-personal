@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.util.Base64
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -24,6 +25,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -59,6 +62,24 @@ class MainActivity : AppCompatActivity() {
         filePathCallback = null
         val data = result.data?.data
         callback.onReceiveValue(if (data != null) arrayOf(data) else emptyArray())
+    }
+
+    private val folderPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                getSharedPreferences("float_phone_access", MODE_PRIVATE)
+                    .edit().putString("selected_tree_uri", uri.toString()).apply()
+                Toast.makeText(this, "文件夹授权已保存", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "无法保存文件夹授权", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private val notifPermissionLauncher = registerForActivityResult(
@@ -272,6 +293,122 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { Toast.makeText(this@MainActivity, "文件已保存到下载/Float", Toast.LENGTH_LONG).show() }
                 true
             } catch (_: Exception) { false }
+        }
+
+
+        /** 由用户主动选择一个文件夹，并保存 Android 持久授权。 */
+        @JavascriptInterface
+        fun openFolderPicker() {
+            runOnUiThread { folderPickerLauncher.launch(null) }
+        }
+
+        @JavascriptInterface
+        fun getSelectedFolderName(): String {
+            val tree = selectedTreeUri() ?: return ""
+            return runCatching {
+                val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                contentResolver.query(root, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) ?: "已授权文件夹" else "已授权文件夹" }
+                    ?: "已授权文件夹"
+            }.getOrDefault("已授权文件夹")
+        }
+
+        @JavascriptInterface
+        fun listFolder(documentId: String): String {
+            val tree = selectedTreeUri() ?: return """{"ok":false,"error":"folder_not_selected"}"""
+            return try {
+                safeDocumentUri(tree, documentId) ?: return """{"ok":false,"error":"invalid_folder"}"""
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
+                val rows = JSONArray()
+                contentResolver.query(
+                    children,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                    ),
+                    null, null, DocumentsContract.Document.COLUMN_DISPLAY_NAME + " ASC"
+                )?.use { cursor ->
+                    var count = 0
+                    while (cursor.moveToNext() && count < 300) {
+                        val id = cursor.getString(0) ?: continue
+                        val mime = cursor.getString(2) ?: "application/octet-stream"
+                        rows.put(JSONObject()
+                            .put("id", id)
+                            .put("name", cursor.getString(1) ?: "未命名")
+                            .put("mimeType", mime)
+                            .put("isDirectory", mime == DocumentsContract.Document.MIME_TYPE_DIR)
+                            .put("size", if (cursor.isNull(3)) JSONObject.NULL else cursor.getLong(3))
+                            .put("modified", if (cursor.isNull(4)) JSONObject.NULL else cursor.getLong(4)))
+                        count++
+                    }
+                }
+                JSONObject().put("ok", true).put("parentId", documentId).put("items", rows).toString()
+            } catch (_: Exception) {
+                """{"ok":false,"error":"list_failed"}"""
+            }
+        }
+
+        @JavascriptInterface
+        fun readDocumentBase64(documentId: String): String {
+            val tree = selectedTreeUri() ?: return ""
+            val uri = safeDocumentUri(tree, documentId) ?: return ""
+            return try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > 20 * 1024 * 1024) return ""
+                        output.write(buffer, 0, read)
+                    }
+                    Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                } ?: ""
+            } catch (_: Exception) { "" }
+        }
+
+        @JavascriptInterface
+        fun createDocument(parentDocumentId: String, requestedName: String, requestedMimeType: String, base64Data: String): Boolean {
+            val tree = selectedTreeUri() ?: return false
+            val parent = safeDocumentUri(tree, parentDocumentId) ?: return false
+            return try {
+                if (base64Data.length > 28 * 1024 * 1024) return false
+                val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+                if (bytes.size > 20 * 1024 * 1024) return false
+                val name = requestedName.substringAfterLast('/').substringAfterLast('\\')
+                    .replace(Regex("[^A-Za-z0-9._一-龥-]"), "_").take(120).ifBlank { "Float-note.txt" }
+                val mime = requestedMimeType.takeIf { it.matches(Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")) }
+                    ?: "application/octet-stream"
+                val target = DocumentsContract.createDocument(contentResolver, parent, mime, name) ?: return false
+                contentResolver.openOutputStream(target, "w")?.use { it.write(bytes) }
+                    ?: run { DocumentsContract.deleteDocument(contentResolver, target); return false }
+                true
+            } catch (_: Exception) { false }
+        }
+
+        @JavascriptInterface
+        fun createFolder(parentDocumentId: String, requestedName: String): Boolean {
+            val tree = selectedTreeUri() ?: return false
+            val parent = safeDocumentUri(tree, parentDocumentId) ?: return false
+            val name = requestedName.replace(Regex("[^A-Za-z0-9._一-龥-]"), "_").take(80).ifBlank { "New folder" }
+            return runCatching {
+                DocumentsContract.createDocument(contentResolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name) != null
+            }.getOrDefault(false)
+        }
+
+        private fun selectedTreeUri(): Uri? =
+            getSharedPreferences("float_phone_access", MODE_PRIVATE)
+                .getString("selected_tree_uri", null)?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
+        private fun safeDocumentUri(tree: Uri, documentId: String): Uri? {
+            val rootId = DocumentsContract.getTreeDocumentId(tree)
+            if (documentId != rootId && !documentId.startsWith("$rootId/")) return null
+            return DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
         }
 
         /** 查看无障碍服务是否已由用户在系统设置中开启。 */
