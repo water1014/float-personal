@@ -330,8 +330,8 @@ class PushService : Service() {
 
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                realtimeConnected = true
-                lastConfigError = "Realtime 已连接，等待角色消息"
+                realtimeConnected = false
+                lastConfigError = "Realtime WebSocket 已建立，正在加入消息频道…"
                 updateKeepAlive(lastConfigError)
                 val join = JSONObject()
                     .put("topic", topic)
@@ -369,6 +369,15 @@ class PushService : Service() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 runCatching {
                     val msg = JSONObject(text)
+                    if (msg.optString("event") == "phx_reply" && msg.optString("ref") == "1") {
+                        val payload = msg.optJSONObject("payload")
+                        val joined = payload?.optString("status") == "ok"
+                        realtimeConnected = joined
+                        lastConfigError = if (joined) "Realtime 已连接，等待角色消息"
+                            else "Realtime 频道加入失败（${payload?.optJSONObject("response")?.toString() ?: "未知原因"}）"
+                        updateKeepAlive(lastConfigError)
+                        return
+                    }
                     if (msg.optString("event") != "broadcast") return
                     val payload = msg.optJSONObject("payload") ?: return
                     if (payload.optString("event") != "notify") return
