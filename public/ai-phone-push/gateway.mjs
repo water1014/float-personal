@@ -490,7 +490,7 @@ Deno.serve(async (request: Request) => {
   // Float Android 原生长连接设备注册。设备与离线任务统一归属个人云 owner，
   // 不使用站点账号 ID，也不把 service_role 密钥交给 Realtime 客户端。
   if (action === "shell-config" && request.method === "GET") {
-    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || Deno.env.get("SUPABASE_PUBLISHABLE_KEY") || "";
     if (!anonKey) return json({ ok: false, error: "个人云 anon key 未注入 Edge Function。" }, 503);
     return json({ ok: true, supabaseUrl, anonKey, userId: OWNER_ID });
   }
