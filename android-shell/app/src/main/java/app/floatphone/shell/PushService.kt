@@ -49,6 +49,23 @@ class PushService : Service() {
         @Volatile private var running = false
         @Volatile private var instance: PushService? = null
 
+        fun status(context: Context): String {
+            val prefs = context.getSharedPreferences("float_shell_push", Context.MODE_PRIVATE)
+            val service = instance
+            val deviceId = prefs.getString("registered_device_id", "").orEmpty()
+            val configured = prefs.getString("personal_supabase_url", "").orEmpty().isNotBlank()
+                && prefs.getString("personal_anon_key", "").orEmpty().isNotBlank()
+            return JSONObject()
+                .put("ok", true)
+                .put("serviceRunning", running)
+                .put("configured", configured)
+                .put("registered", configured && deviceId.isNotBlank())
+                .put("deviceId", deviceId)
+                .put("realtimeConnected", service?.realtimeConnected == true)
+                .put("lastError", service?.lastConfigError ?: if (configured) "服务正在重启" else "尚未同步个人云配置")
+                .toString()
+        }
+
         fun start(context: Context) {
             if (running) return
             val intent = Intent(context, PushService::class.java)
@@ -118,6 +135,7 @@ class PushService : Service() {
     private var msgSeq = 2
     private var notifId = 100
     @Volatile private var lastConfigError = "推送配置尚未获取"
+    @Volatile private var realtimeConnected = false
     // Keep a short in-memory conversation preview so repeated messages from one
     // character update a single heads-up thread instead of flooding the shade.
     private val messageHistory = LinkedHashMap<String, MutableList<Pair<String, Long>>>()
@@ -137,6 +155,7 @@ class PushService : Service() {
 
     override fun onDestroy() {
         stopped = true
+        realtimeConnected = false
         running = false
         if (instance === this) instance = null
         socket?.cancel()
@@ -152,7 +171,6 @@ class PushService : Service() {
                 updateKeepAlive("$lastConfigError，稍后重试")
                 sleepSec(60); continue
             }
-            updateKeepAlive("已连接，等待角色消息")
             val closedNormally = runSocket(config)
             if (stopped) break
             updateKeepAlive("$lastConfigError，重连中…")
@@ -312,6 +330,9 @@ class PushService : Service() {
 
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                realtimeConnected = true
+                lastConfigError = "Realtime 已连接，等待角色消息"
+                updateKeepAlive(lastConfigError)
                 val join = JSONObject()
                     .put("topic", topic)
                     .put("event", "phx_join")
@@ -370,12 +391,14 @@ class PushService : Service() {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                realtimeConnected = false
                 normal = true
                 lastConfigError = "Realtime 连接关闭（$code）"
                 synchronized(lock) { done = true; lock.notifyAll() }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                realtimeConnected = false
                 lastConfigError = "Realtime 连接失败" +
                     (response?.code?.let { " HTTP $it" } ?: "") +
                     (t.message?.takeIf { it.isNotBlank() }?.let { "（$it）" } ?: "")
@@ -383,6 +406,7 @@ class PushService : Service() {
             }
         }
 
+        realtimeConnected = false
         socket = client.newWebSocket(
             Request.Builder().url(wsUrl).build(),
             listener,
