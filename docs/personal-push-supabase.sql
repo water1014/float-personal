@@ -16,7 +16,7 @@ begin
       and c.relkind in ('r', 'p')
       and c.relname <> all (array[
         'ai_phone_cloud_meta',
-        'push_server_config', 'push_subscriptions', 'push_jobs', 'push_outbox',
+        'push_server_config', 'push_subscriptions', 'push_shell_devices', 'push_jobs', 'push_outbox',
         'push_shortcut_commands', 'push_bridge_config', 'push_bridge_snapshots',
         'push_screen_sessions', 'push_screen_threads'
       ])
@@ -34,7 +34,7 @@ create table if not exists public.ai_phone_cloud_meta (
   updated_at timestamptz not null default now()
 );
 insert into public.ai_phone_cloud_meta (id, schema_version, updated_at)
-values ('personal-cloud', 3, now())
+values ('personal-cloud', 4, now())
 on conflict (id) do update set schema_version = excluded.schema_version, updated_at = excluded.updated_at;
 
 create table if not exists public.push_server_config (
@@ -290,9 +290,21 @@ as $function$
   returning true;
 $function$;
 
+-- Float Android 原生 Realtime 设备。只由个人云 Edge Function 的 service_role 访问。
+create table if not exists public.push_shell_devices (
+  device_id text primary key,
+  token_hash text not null,
+  user_id text not null default 'owner',
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+create index if not exists push_shell_devices_user_idx on public.push_shell_devices (user_id);
+
 alter table public.push_server_config enable row level security;
 alter table public.ai_phone_cloud_meta enable row level security;
 alter table public.push_subscriptions enable row level security;
+alter table public.push_shell_devices enable row level security;
+revoke all on table public.push_shell_devices from public, anon, authenticated;
 alter table public.push_jobs enable row level security;
 alter table public.push_outbox enable row level security;
 alter table public.push_shortcut_commands enable row level security;
@@ -310,6 +322,7 @@ grant select, insert, update, delete on table
   public.push_server_config,
   public.ai_phone_cloud_meta,
   public.push_subscriptions,
+  public.push_shell_devices,
   public.push_jobs,
   public.push_outbox,
   public.push_shortcut_commands,
