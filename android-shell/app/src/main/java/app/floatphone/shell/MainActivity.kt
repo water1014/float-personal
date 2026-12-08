@@ -721,6 +721,15 @@ class MainActivity : AppCompatActivity() {
         /** HTTPS backend used by this APK for server-only deployment endpoints. */
         @JavascriptInterface
         fun getPushServerUrl(): String = BuildConfig.PUSH_SERVER_URL
+        /** Connect the native receiver to the user's own Supabase project. */
+        @JavascriptInterface
+        fun configurePersonalPush(supabaseUrl: String, anonKey: String, serviceKey: String, userId: String): Boolean =
+            PushService.configurePersonalPush(this@MainActivity, supabaseUrl, anonKey, serviceKey, userId)
+
+        @JavascriptInterface
+        fun clearPersonalPushConfig(): Boolean =
+            PushService.clearPersonalPushConfig(this@MainActivity)
+
 
         @JavascriptInterface
         fun getVersion(): String = VERSION
