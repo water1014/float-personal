@@ -5594,6 +5594,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const editingMessage = editingMessageId ? messages.find(m => m.id === editingMessageId) : null;
     const editingSystemInstruction = editingMessage ? isSystemInstructionMessage(editingMessage) : false;
 
+    // Use the last actual user/assistant turn in rendered chronological order.
+    // Raw messages may end with hidden system/tool records, which must not disable reroll.
+    const latestActionableChatMessage = [...dedupedMessages].reverse().find(msg =>
+        !isTransientMessage(msg) && (msg.role === "user" || msg.role === "assistant")
+    );
+    const latestAssistantMessage = latestActionableChatMessage?.role === "assistant"
+        ? latestActionableChatMessage
+        : null;
+
     // 群聊通话没有缩小悬浮窗，维持原有的整屏早退渲染
     if (showVoiceCall && session.isGroup && groupCharacters.length > 0) {
         return (
@@ -6480,10 +6489,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onSendFile={handleSendChatFile}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={triggerAIResponse}
-                canRegenerate={messages.length > 0 && messages[messages.length - 1].role === "assistant"}
+                canRegenerate={!!latestAssistantMessage}
                 onRegenerate={() => {
-                    const lastMessage = messages[messages.length - 1];
-                    if (lastMessage?.role === "assistant") void handleRetry(lastMessage.id);
+                    if (latestAssistantMessage) void handleRetry(latestAssistantMessage.id);
                 }}
                 onSendSticker={(name, url) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url }); }}
             />
