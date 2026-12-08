@@ -168,6 +168,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         runCatching { PhoneAlarmScheduler.rescheduleIfPermissionChanged(this) }
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript("window.dispatchEvent(new Event('float:android-resume'))", null)
+            }
+        }
+        runCatching { PushService.start(this) }
         if (returnedFromKeepAliveSettings) {
             returnedFromKeepAliveSettings = false
             val power = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -727,6 +733,21 @@ class MainActivity : AppCompatActivity() {
             val page = runCatching { Uri.parse(webView.url ?: "") }.getOrNull() ?: return false
             if (!isSiteOrigin(page)) return false
             return PushService.configurePersonalPush(this@MainActivity, supabaseUrl, anonKey, serviceKey, userId)
+        }
+
+        @JavascriptInterface
+        fun getPersonalPushStatus(): String {
+            val page = runCatching { Uri.parse(webView.url ?: "") }.getOrNull()
+                ?: return """{"ok":false,"error":"invalid_page"}"""
+            if (!isSiteOrigin(page)) return """{"ok":false,"error":"untrusted_origin"}"""
+            val status = JSONObject(PushService.status(this@MainActivity))
+            status.put(
+                "notificationPermission",
+                Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(
+                    this@MainActivity, Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED,
+            )
+            return status.toString()
         }
 
         @JavascriptInterface
