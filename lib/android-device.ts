@@ -27,6 +27,7 @@ export type AndroidShellBridge = {
   getPushServerUrl?: () => string;
   configurePersonalPush?: (supabaseUrl: string, anonKey: string, serviceKey: string, userId: string) => boolean;
   clearPersonalPushConfig?: () => boolean;
+  getPersonalPushStatus?: () => string;
   requestOpenCodeHttp?: (requestId: string, method: string, url: string, headersJson: string, body: string) => boolean;
   cancelNativeHttp?: (requestId: string) => void;
   getBatteryInfo?: () => string;
