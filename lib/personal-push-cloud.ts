@@ -127,6 +127,10 @@ export async function syncAndroidPersonalPushConfig(): Promise<void> {
   }
 
   const { backup, state } = requirePersonalPushConfig();
+  if (state.schemaVersion < PERSONAL_PUSH_SCHEMA_VERSION) {
+    bridge.clearPersonalPushConfig?.();
+    return;
+  }
   const response = await personalPushFetch("shell-config");
   const data = await response.json().catch(() => ({})) as {
     ok?: boolean;
@@ -210,7 +214,7 @@ async function waitForPersonalPushHealth(
       && data.capabilities?.includes("android-shell-realtime")
     ) return { ready: true };
     if (health?.ok && data?.ok === true) {
-      lastError = "个人云版本较旧，请重新部署后再启用屏幕速聊。";
+      lastError = "个人云版本较旧，请重新部署后再启用 Android 原生推送和屏幕速聊。";
       return { ready: false, error: lastError };
     }
     lastError = data?.error || (health ? `健康检查返回 HTTP ${health.status}` : "暂时无法连接个人云函数");
