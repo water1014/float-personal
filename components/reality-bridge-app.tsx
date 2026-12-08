@@ -246,7 +246,7 @@ export function RealityBridgeApp({ onClose, onNotice }: {
   const [bridgeToken, setBridgeToken] = useState("");
   const [closing, setClosing] = useState(false);
   const [spinTurns, setSpinTurns] = useState(0);
-  const [mainSec, setMainSec] = useState<"rules" | "shortcuts" | "queries" | "screen">("rules");
+  const [mainSec, setMainSec] = useState<"rules" | "shortcuts" | "queries" | "screen" | "device">(() => isFloatAndroidShell() ? "device" : "rules");
   const [screenChat, setScreenChat] = useState<ScreenChatSettings>(() => loadScreenChatSettings());
   const [androidScreenChatBusy, setAndroidScreenChatBusy] = useState(false);
   const [androidScreenChatReply, setAndroidScreenChatReply] = useState("");
@@ -945,18 +945,20 @@ export function RealityBridgeApp({ onClose, onNotice }: {
             <section>
               <div className="rb-hello">
                 <h3>现实桥</h3>
-                <button
-                  type="button"
-                  className="rb-add"
-                  disabled={mainSec === "screen" && Boolean(screenChat.characterId)}
-                  aria-label={mainSec === "rules" ? "新建联动" : mainSec === "shortcuts" ? "新建快捷动作" : mainSec === "queries" ? "新建数据项" : screenChat.characterId ? "屏幕速聊已配置" : "配置屏幕速聊"}
-                  onClick={() => {
-                    if (mainSec === "rules") openRuleEditor(newRule(), false);
-                    else if (mainSec === "shortcuts") openShortcutEditor(newShortcutAction(), false);
-                    else if (mainSec === "queries") openDataItemEditor(newDataItem(), false);
-                    else openScreenChatEditor(false);
-                  }}
-                >＋</button>
+                {mainSec !== "device" ? (
+                  <button
+                    type="button"
+                    className="rb-add"
+                    disabled={mainSec === "screen" && Boolean(screenChat.characterId)}
+                    aria-label={mainSec === "rules" ? "新建联动" : mainSec === "shortcuts" ? "新建快捷动作" : mainSec === "queries" ? "新建数据项" : screenChat.characterId ? "屏幕速聊已配置" : "配置屏幕速聊"}
+                    onClick={() => {
+                      if (mainSec === "rules") openRuleEditor(newRule(), false);
+                      else if (mainSec === "shortcuts") openShortcutEditor(newShortcutAction(), false);
+                      else if (mainSec === "queries") openDataItemEditor(newDataItem(), false);
+                      else openScreenChatEditor(false);
+                    }}
+                  >＋</button>
+                ) : null}
               </div>
 
               <div className="rb-tiles">
@@ -1032,12 +1034,38 @@ export function RealityBridgeApp({ onClose, onNotice }: {
               <>
                   <div className="rb-chipbar">
                     <div className="rb-chips">
-                      <button type="button" className={`rb-chip${mainSec === "rules" ? " active" : ""}`} onClick={() => setMainSec("rules")}>自动联动</button>
-                      <button type="button" className={`rb-chip${mainSec === "shortcuts" ? " active" : ""}`} onClick={() => setMainSec("shortcuts")}>快捷动作</button>
-                      <button type="button" className={`rb-chip${mainSec === "queries" ? " active" : ""}`} onClick={() => setMainSec("queries")}>主动查询</button>
-                      <button type="button" className={`rb-chip${mainSec === "screen" ? " active" : ""}`} onClick={() => setMainSec("screen")}>屏幕速聊</button>
+                      {isFloatAndroidShell() ? (
+                        <>
+                          <button type="button" className={`rb-chip${mainSec === "device" ? " active" : ""}`} onClick={() => setMainSec("device")}>手机本机</button>
+                          <button type="button" className={`rb-chip${mainSec === "screen" ? " active" : ""}`} onClick={() => setMainSec("screen")}>屏幕速聊</button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className={`rb-chip${mainSec === "rules" ? " active" : ""}`} onClick={() => setMainSec("rules")}>自动联动</button>
+                          <button type="button" className={`rb-chip${mainSec === "shortcuts" ? " active" : ""}`} onClick={() => setMainSec("shortcuts")}>快捷动作</button>
+                          <button type="button" className={`rb-chip${mainSec === "queries" ? " active" : ""}`} onClick={() => setMainSec("queries")}>主动查询</button>
+                          <button type="button" className={`rb-chip${mainSec === "screen" ? " active" : ""}`} onClick={() => setMainSec("screen")}>屏幕速聊</button>
+                        </>
+                      )}
                     </div>
                   </div>
+                  {mainSec === "device" && isFloatAndroidShell() ? (
+                    <div className="rb-card">
+                      <div className="rb-feed-head">
+                        <span className="rb-type">ANDROID NATIVE BRIDGE</span>
+                        <span className="rb-cmd-mark succeeded">已接入</span>
+                      </div>
+                      <h4>手机本机能力</h4>
+                      <p className="rb-rsum">角色可在聊天中直接调用 Float APK 的 Android 原生接口。无需 iCloud 快捷指令，也不依赖 Supabase 云端快照。</p>
+                      <div className="rb-device-capabilities">
+                        <p><b>读取状态</b>：设备信息、电量、网络、声音、已安装应用、应用使用时间、定位与传感器。</p>
+                        <p><b>查看内容</b>：当前屏幕、屏幕截图，以及你通过系统文件选择器授权的文件和目录。</p>
+                        <p><b>执行操作</b>：点击控件、滑动、输入文字、启动应用、系统返回/主页，以及日历和闹钟管理。</p>
+                      </div>
+                      <p className="rb-hint">首次使用前，在工具箱开启「现实桥」。屏幕辅助操作需要你在 Android 设置中开启 Float 无障碍服务；位置、使用情况、日历等权限会在首次调用时单独申请。</p>
+                      <p className="rb-hint">读取操作按需执行。会改变手机状态的操作会先显示确认请求，只有你确认后才会执行。</p>
+                    </div>
+                  ) : null}
                   {mainSec === "rules" ? (rules.length === 0 ? (
                     <div className="rb-empty">
                       <b>还没有联动</b>
