@@ -349,6 +349,13 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
 
     if (!apiKey) return { status: 400, body: { error: "缺少 NovelAI API Token" } };
     if (!prompt) return { status: 400, body: { error: "缺少提示词" } };
+    const containsCjk = /[\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\u3040-\\u30ff\\uac00-\\ud7af]/;
+    if (containsCjk.test(prompt) || containsCjk.test(input.negativePrompt || "")) {
+      return {
+        status: 400,
+        body: { error: "NAI 只接收英文提示词：正向或负向提示词仍含有中日韩文字，已拦截请求，未发送给上游。" },
+      };
+    }
     if (prompt.length > 60_000) return { status: 400, body: { error: "NovelAI 提示词过长" } };
     if (model.length > 128 || /[\s\u0000-\u001f]/.test(model)
       || (input.novelaiProtocol !== "openai-compatible" && !isValidNovelAiModel(model))) {
