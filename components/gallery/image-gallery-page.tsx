@@ -115,6 +115,8 @@ export function ImageGalleryPage() {
       const result = await generateImageFromConfiguredApi({
         description: promptDraft.trim(),
         characterId: selected.characterId,
+        // AI-generated gallery prompts already contain the original preset and character details.
+        promptIsFinal: selected.source === "generated",
       });
       if (!result) throw new Error("请先在设置中启用并配置生图服务。");
       const latest = listImageGalleryItems("generated")[0];

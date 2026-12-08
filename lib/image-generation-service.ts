@@ -747,6 +747,8 @@ export async function fetchNovelAiModels(
 export async function generateImageFromConfiguredApi(params: {
   description: string;
   characterId?: string;
+  /** Gallery-generated prompts already contain the character and active positive preset. */
+  promptIsFinal?: boolean;
   useReferenceImage?: boolean;
   settings?: ImageGenerationSettings;
   signal?: AbortSignal;
@@ -772,6 +774,7 @@ export async function generateImageFromConfiguredApi(params: {
       ? loadCharacters().find(character => character.id === params.characterId)
       : undefined;
     const appearancePrompt = selectedCharacter?.appearancePrompt?.trim();
+    const promptIsFinal = params.promptIsFinal === true;
     const explicitCharacterPattern = /(?:人物|角色|女孩|少女|女生|女人|男孩|少年|男生|男人|面部|脸部|肖像|正面照|自拍|半身|全身|侧脸|背影|她在|他在|她穿|他穿|她坐|他坐|她站|他站|她的|他的|1girl|1boy|girl|boy|woman|man|person|character|portrait|selfie|face|full body|upper body)/i;
     const mentionsCharacter = Boolean(
       selectedCharacter?.name && description.toLocaleLowerCase().includes(selectedCharacter.name.toLocaleLowerCase()),
@@ -783,10 +786,10 @@ export async function generateImageFromConfiguredApi(params: {
     if (description) positiveParts.push(description);
     // 仅当描述明确要求出现角色/人物，或点名该角色时，才追加固定外貌。
     // 从历史图片打开「修改提示词」时，完整提示词可能已包含外貌字段，避免重复。
-    if (appearancePrompt && requestsCharacter && !description.includes(appearancePrompt)) {
+    if (!promptIsFinal && appearancePrompt && requestsCharacter && !description.includes(appearancePrompt)) {
       positiveParts.push(appearancePrompt);
     }
-    if (activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
+    if (!promptIsFinal && activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
     const rawPrompt = positiveParts.join(", ");
     // NovelAI prompt encoding works best with English tags. Translate Chinese
     // descriptions before sending, preserving scene-first composition.
@@ -801,7 +804,7 @@ export async function generateImageFromConfiguredApi(params: {
       promptKind: "negative",
     });
     // Scene-only prompts should not drift into the model's common portrait bias.
-    const antiPortraitTags = requestsCharacter
+    const antiPortraitTags = requestsCharacter || promptIsFinal
       ? ""
       : "portrait, headshot, selfie, front-facing portrait, centered face, face focus, person looking at viewer";
     const generationPreset = {
