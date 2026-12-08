@@ -13,6 +13,7 @@ export type ImageGalleryItem = {
   sessionId?: string;
   prompt?: string;
   fileName?: string;
+  note?: string;
 };
 
 const STORAGE_KEY = "float_image_gallery_v1";
@@ -67,7 +68,7 @@ export function addImageGalleryItem(input: Omit<ImageGalleryItem, "id" | "create
   return item;
 }
 
-export function updateImageGalleryItem(id: string, patch: Partial<Pick<ImageGalleryItem, "prompt" | "fileName">>): void {
+export function updateImageGalleryItem(id: string, patch: Partial<Pick<ImageGalleryItem, "prompt" | "fileName" | "note">>): void {
   writeItems(readItems().map(item => item.id === id ? { ...item, ...patch } : item));
 }
 
