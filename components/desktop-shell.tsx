@@ -34,6 +34,7 @@ import { MascotFloat } from "@/components/mascot/mascot-float";
 import { MascotPreviewHost } from "@/components/mascot/mascot-preview-host";
 import { useMusicControlsOptional } from "@/lib/music-context";
 import { PhoneResourcesApp, type ResourceSubPage } from "@/components/phone-resources-app";
+import { ImageGalleryApp } from "@/components/gallery/image-gallery-app";
 import { CheckPhoneApp } from "@/components/checkphone/checkphone-app";
 import { ShoppingApp } from "@/components/shopping/shopping-app";
 import { GameHubApp } from "@/components/game/game-hub-app";
@@ -4065,6 +4066,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
           onNotice={setNotice}
         />
       );
+    }
+
+    if (activeApp === "gallery") {
+      return <ImageGalleryApp onClose={() => setActiveApp(null)} />;
     }
 
     if (activeApp === "resources") {
