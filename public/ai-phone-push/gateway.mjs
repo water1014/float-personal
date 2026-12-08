@@ -1089,7 +1089,9 @@ $CRON$)`);
       });
       let sent = 0;
       const errors: string[] = [];
-      for (const subscription of subscriptions) {
+      const webSubscriptions = subscriptions.filter(subscription => !subscription.endpoint.startsWith("shell:"));
+      const shellSubscriptions = subscriptions.filter(subscription => subscription.endpoint.startsWith("shell:"));
+      for (const subscription of webSubscriptions) {
         try {
           const status = await sendWebPushRaw(subscription, payload, {
             publicKey: config.vapid_public_key,
@@ -1103,6 +1105,30 @@ $CRON$)`);
           } else {
             sent += 1;
           }
+        } catch (error) {
+          errors.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+      if (shellSubscriptions.length > 0) {
+        try {
+          const realtime = await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
+            method: "POST",
+            headers: restHeaders,
+            body: JSON.stringify({
+              messages: [{
+                topic: `shellpush:${OWNER_ID}`,
+                event: "notify",
+                payload: {
+                  title: "小手机",
+                  body: "个人 Supabase Realtime 测试通知已送达。",
+                  url: "/",
+                },
+              }],
+            }),
+          });
+          await realtime.text().catch(() => undefined);
+          if (realtime.ok) sent += shellSubscriptions.length;
+          else errors.push(`Realtime HTTP ${realtime.status}`);
         } catch (error) {
           errors.push(error instanceof Error ? error.message : String(error));
         }
