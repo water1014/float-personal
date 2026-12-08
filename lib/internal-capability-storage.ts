@@ -1640,7 +1640,16 @@ function realityBridgeSubTools(): InternalToolDefinition[] {
     }));
     // 一个数据项都没建时不要把「查看全部手机数据」交给角色：它读的就是数据项的
     // 快照，没有数据项就必然空手而归——角色白跑一轮，还会挤掉本该调用的快捷动作。
+    // Android APK 走本地原生桥，不依赖 iPhone 快捷指令或云端状态快照。
+    // 将手机本体能力直接并入「现实桥」，由同一能力开关管理。
+    const androidTools = isFloatAndroidShell()
+        ? PHONE_CONTROL_SUBTOOLS.map(tool => ({
+            ...tool,
+            description: `${tool.description}（Android 版现实桥：通过 Float APK 本地接口执行，按需请求系统授权）`,
+        }))
+        : [];
     return [
+        ...androidTools,
         ...shortcutTools,
         ...(dataItems.length > 0 ? [REALITY_BRIDGE_READ_ALL_TOOL] : []),
         ...dataTools,
@@ -1650,8 +1659,14 @@ function realityBridgeSubTools(): InternalToolDefinition[] {
 function buildRealityBridgeUsageGuide(): string {
     const lines = [
         "以下是你获取指令的返回结果：",
-        "「现实桥」是从小手机通往{{user}}真实世界的桥——桥那头就是 TA 的真实手机。你可以透过桥看见 TA 现实中的状态，也能在 TA 的真实手机上执行动作。可用动作如下。",
+        "「现实桥」是从小手机通往{{user}}真实世界的桥——桥那头就是 TA 的真实手机。Android APK 优先使用本地原生接口，不需要云备份或 Supabase；只有用户登记的跨设备快捷指令/状态快照才使用对应的云端通道。所有敏感读取和写入都必须遵循工具说明中的用户授权与确认要求。",
     ];
+    if (isFloatAndroidShell()) {
+        lines.push("", "Android 本地现实桥能力：以下动作直接通过 Float APK 与 Android 系统交互，不需要云端快照。读取只在用户明确提出相关请求时执行；点击、滑动、输入、启动应用等操作必须先向用户展示确认卡片。");
+        for (const tool of PHONE_CONTROL_SUBTOOLS) {
+            lines.push("", `动作：${tool.name}`, `说明：${tool.description}`, `示例：[执行动作:${tool.name}({})]`);
+        }
+    }
     for (const action of loadBridgeShortcutActions().filter(item => item.enabled)) {
         lines.push(
             "",
