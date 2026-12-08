@@ -613,7 +613,7 @@ export function ImageGenerationSettings() {
                                 rows={3}
                             />
                             <span className="menu-desc ml-1 opacity-70">
-                                会作为基础风格与角色聊天的画面描述组合发送。
+                                会作为基础风格与角色聊天的画面描述组合发送。中文描述会自动调用当前角色绑定 API（未绑定时使用辅助翻译 API / 全局默认 API）转换为 NAI 英文标签；场景优先保留环境、光线与镜头构图，不会擅自改成人物正面照。
                             </span>
                         </div>
 
