@@ -413,6 +413,10 @@ class MainActivity : AppCompatActivity() {
             intent.removeExtra(EXTRA_SHOW_KEEPALIVE_GUIDE)
             webView.post { showKeepAliveGuideIfNeeded(force = true) }
         }
+        if (intent?.getBooleanExtra(EXTRA_SHOW_KEEPALIVE_GUIDE, false) == true) {
+            intent.removeExtra(EXTRA_SHOW_KEEPALIVE_GUIDE)
+            webView.post { showKeepAliveGuideIfNeeded(force = true) }
+        }
     }
 
     private fun navigateBackInsideFloat() {
@@ -485,7 +489,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showKeepAliveGuideIfNeeded(force: Boolean = false) {
-        if (isFinishing || isDestroyed || keepAliveGuideShownThisSession) return
+        if (isFinishing || isDestroyed || (keepAliveGuideShownThisSession && !force)) return
         val prefs = getSharedPreferences("float_shell_push", MODE_PRIVATE)
         if (!force && prefs.getBoolean("keepalive_guide_confirmed", false)) return
         val lastDismissed = prefs.getLong("keepalive_guide_dismissed_at", 0L)
