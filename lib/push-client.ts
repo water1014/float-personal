@@ -299,6 +299,25 @@ export async function enableOfflinePush(): Promise<{ ok: boolean; error?: string
 }
 
 export async function disableOfflinePush(): Promise<{ ok: boolean; error?: string }> {
+    if (isShellEnvironment()) {
+        try {
+            const raw = window.AndroidShell?.getPersonalPushStatus?.() || "";
+            const status = raw ? JSON.parse(raw) as { deviceId?: string } : {};
+            if (isPersonalPushCloudActive() && status.deviceId) {
+                const response = await personalPushFetch("shell-unregister", {
+                    method: "POST",
+                    body: JSON.stringify({ deviceId: status.deviceId }),
+                });
+                const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string };
+                if (!response.ok || !data.ok) return { ok: false, error: data.error || "个人云设备退订失败。" };
+            }
+            window.AndroidShell?.clearPersonalPushConfig?.();
+            markAccountPushSubscribed(false);
+            return { ok: true };
+        } catch (error) {
+            return { ok: false, error: error instanceof Error ? error.message : "Android 原生推送关闭失败。" };
+        }
+    }
     const registration = await getReadyRegistration(2000);
     const subscription = registration ? await registration.pushManager.getSubscription().catch(() => null) : null;
     if (subscription) {
