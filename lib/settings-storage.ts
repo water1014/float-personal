@@ -45,18 +45,6 @@ import { isGenerationParameterKey } from "./generation-parameters";
 // --- Unsupported import format detection ---
 export const UNSUPPORTED_IMPORT_FORMAT = "UNSUPPORTED_IMPORT_FORMAT";
 
-/** Preset fingerprint fields never present in our exports. */
-const UNSUPPORTED_PRESET_FIELDS = [
-    // API/model provider fields
-    "chat_completion_source", "openai_model", "claude_model", "windowai_model",
-    "reverse_proxy", "proxy_password", "mancer_model", "togetherai_model",
-    "ollama_model", "preset_settings_type", "api_url_scale",
-    // External generation/feature fields
-    "assistant_prefill", "assistant_impersonation", "claude_use_sysprompt",
-    "use_makersuite_sysprompt", "squash_system_messages", "image_inlining",
-    "continue_prefill", "function_calling", "seed", "n",
-];
-
 function isUnsupportedPresetFormat(_obj: Record<string, unknown>): boolean {
     // SillyTavern exports include provider-specific fields that are not portable
     // to Float. Ignore those fields while importing portable prompts/parameters.
