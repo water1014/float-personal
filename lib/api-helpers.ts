@@ -97,7 +97,7 @@ export function isNativeGoogleApi(config: ApiConfig): boolean {
 }
 
 export type SimpleLLMMessage = { role: string; content: string };
-export type SimpleLLMCallOptions = { temperature?: number; max_tokens?: number; signal?: AbortSignal; label?: string };
+export type SimpleLLMCallOptions = { temperature?: number; max_tokens?: number; signal?: AbortSignal; label?: string; allowReasoningFallback?: boolean };
 export type SimpleLLMCallResult = { content: string | null; error?: string; finishReason?: string; wasTruncated?: boolean };
 export type SimpleLLMRequest = {
     url: string;
@@ -229,7 +229,7 @@ export async function simpleLLMCall(
         const data = await res.json();
 
         // Extract content — try multiple response formats for maximum compatibility
-        const content = extractLLMContent(data, config.provider);
+        const content = extractLLMContent(data, config.provider, options?.allowReasoningFallback !== false);
         const finishReason = extractFinishReason(data);
         const wasTruncated = isTruncationFinishReason(finishReason);
         pushApiLog({
@@ -409,7 +409,7 @@ function extractGeminiVisibleText(parts: unknown): string | null {
     return visible || null;
 }
 
-export function extractLLMContent(data: Record<string, unknown>, provider?: string): string | null {
+export function extractLLMContent(data: Record<string, unknown>, provider?: string, allowReasoningFallback = true): string | null {
     if (!data) return null;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -439,7 +439,7 @@ export function extractLLMContent(data: Record<string, unknown>, provider?: stri
     // Last resort: reasoning models (DeepSeek-R1 / v4-pro) put their output in
     // reasoning_content and may leave content empty when max_tokens is exhausted
     // mid-thought. Surface the reasoning rather than reporting an empty response.
-    if (!raw) { const reasoning = d?.choices?.[0]?.message?.reasoning_content; if (reasoning) raw = String(reasoning).trim(); }
+    if (!raw && allowReasoningFallback) { const reasoning = d?.choices?.[0]?.message?.reasoning_content; if (reasoning) raw = String(reasoning).trim(); }
 
     if (!raw) return null;
 
