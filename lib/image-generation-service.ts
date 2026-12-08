@@ -804,7 +804,10 @@ export async function generateImageFromConfiguredApi(params: {
       promptKind: "negative",
     });
     // Scene-only prompts should not drift into the model's common portrait bias.
-    const antiPortraitTags = requestsCharacter || promptIsFinal
+    // Keep scene-only protection on gallery regeneration too. A saved final
+    // prompt skips preset/appearance merging, but it must not disable the
+    // anti-portrait negative tags for rooms, landscapes, and object shots.
+    const antiPortraitTags = requestsCharacter
       ? ""
       : "portrait, headshot, selfie, front-facing portrait, centered face, face focus, person looking at viewer";
     const generationPreset = {
