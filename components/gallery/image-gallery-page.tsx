@@ -299,8 +299,14 @@ export function ImageGalleryPage() {
                 <button type="button" onClick={copyPrompt} className="flex items-center gap-1 rounded-full border border-[var(--c-panel-border)] px-3 py-2 text-xs"><Copy size={13} />复制提示词</button>
               </div>
             </div>
+            {selected.source === "character-sent" && selected.caption && (
+              <div className="mt-3 rounded-2xl border border-[var(--c-panel-border)] bg-[var(--c-panel)] p-3">
+                <p className="mb-1 text-sm font-semibold">角色附带说明</p>
+                <p className="whitespace-pre-wrap text-xs leading-relaxed opacity-75">{selected.caption}</p>
+              </div>
+            )}
             <div className="mt-3 flex flex-col gap-2 rounded-2xl border border-[var(--c-panel-border)] bg-[var(--c-panel)] p-3">
-              <div className="flex items-center justify-between"><label className="text-sm font-semibold">{selected.source === "character-sent" ? "角色备注" : "照片备注"}</label><span className="text-[10px] opacity-45">仅保存在本机</span></div>
+              <div className="flex items-center justify-between"><label className="text-sm font-semibold">{selected.source === "character-sent" ? "我的备注" : "照片备注"}</label><span className="text-[10px] opacity-45">仅保存在本机</span></div>
               <textarea value={noteDraft} onChange={event => setNoteDraft(event.target.value)} placeholder={selected.source === "character-sent" ? "给这张角色发来的照片写点备注……" : "记录这张照片的内容、灵感或说明……"} className="min-h-20 w-full resize-y rounded-xl border border-[var(--c-input-border)] bg-[var(--c-input)] p-3 text-xs text-[var(--c-text)] outline-none" />
               <button type="button" className="ui-btn ui-btn-outline w-full" onClick={saveNote}>保存备注</button>
             </div>
