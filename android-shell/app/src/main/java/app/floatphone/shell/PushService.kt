@@ -67,6 +67,7 @@ class PushService : Service() {
     private var msgSeq = 2
     private var notifId = 100
     private var shellSubRegistered = false
+    @Volatile private var lastConfigError = "推送配置尚未获取"
     // Keep a short in-memory conversation preview so repeated messages from one
     // character update a single heads-up thread instead of flooding the shade.
     private val messageHistory = LinkedHashMap<String, MutableList<Pair<String, Long>>>()
@@ -96,7 +97,7 @@ class PushService : Service() {
         while (!stopped) {
             val config = fetchConfig()
             if (config == null) {
-                updateKeepAlive("未登录或站点不可达，稍后重试")
+                updateKeepAlive("$lastConfigError，稍后重试")
                 sleepSec(60); continue
             }
             updateKeepAlive("已连接，等待角色消息")
@@ -170,40 +171,81 @@ class PushService : Service() {
     }
 
     /** Register this installation, then fetch only the public Realtime connection settings. */
-    private fun fetchConfig(): PushConfig? = runCatching {
-        val baseUrl = BuildConfig.PUSH_SERVER_URL.trimEnd('/')
-        if (!baseUrl.startsWith("https://")) return null
-        val credentials = deviceCredentials()
-        val registrationBody = JSONObject()
-            .put("deviceId", credentials.id)
-            .put("token", credentials.token)
-            .toString()
-            .toRequestBody("application/json".toMediaType())
-        val registration = Request.Builder()
-            .url("$baseUrl/api/push/shell/register")
-            .post(registrationBody)
-            .build()
-        client.newCall(registration).execute().use { response ->
-            if (!response.isSuccessful) return null
-        }
+    private fun fetchConfig(): PushConfig? {
+        var stage = "初始化推送连接"
+        return try {
+            val baseUrl = BuildConfig.PUSH_SERVER_URL.trimEnd('/')
+            if (!baseUrl.startsWith("https://")) {
+                lastConfigError = "推送服务器地址无效"
+                return null
+            }
+            stage = "生成设备凭证"
+            val credentials = deviceCredentials()
+            val registrationBody = JSONObject()
+                .put("deviceId", credentials.id)
+                .put("token", credentials.token)
+                .toString()
+                .toRequestBody("application/json".toMediaType())
+            val registration = Request.Builder()
+                .url("$baseUrl/api/push/shell/register")
+                .post(registrationBody)
+                .build()
+            stage = "注册设备"
+            client.newCall(registration).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val detail = runCatching {
+                        JSONObject(response.body?.string().orEmpty()).optString("error")
+                    }.getOrDefault("")
+                    lastConfigError = "设备注册失败 HTTP ${response.code}" +
+                        if (detail.isNotBlank()) "（$detail）" else ""
+                    return null
+                }
+            }
 
-        val configRequest = Request.Builder()
-            .url("$baseUrl/api/push/shell/register?deviceId=${credentials.id}")
-            .header("Authorization", "Bearer ${credentials.token}")
-            .header("Accept", "application/json")
-            .get()
-            .build()
-        val config = client.newCall(configRequest).execute().use { response ->
-            if (!response.isSuccessful) return null
-            JSONObject(response.body?.string() ?: return null)
+            val configRequest = Request.Builder()
+                .url("$baseUrl/api/push/shell/register?deviceId=${credentials.id}")
+                .header("Authorization", "Bearer ${credentials.token}")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            stage = "获取推送配置"
+            val config = client.newCall(configRequest).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val detail = runCatching {
+                        JSONObject(response.body?.string().orEmpty()).optString("error")
+                    }.getOrDefault("")
+                    lastConfigError = "获取配置失败 HTTP ${response.code}" +
+                        if (detail.isNotBlank()) "（$detail）" else ""
+                    return null
+                }
+                JSONObject(response.body?.string() ?: run {
+                    lastConfigError = "服务器返回了空配置"
+                    return null
+                })
+            }
+            if (!config.optBoolean("configured")) {
+                lastConfigError = "服务器尚未配置 Realtime"
+                return null
+            }
+            val url = config.optString("supabaseUrl")
+            val key = config.optString("anonKey")
+            if (url.isBlank() || key.isBlank()) {
+                lastConfigError = "服务器未返回 Supabase 连接参数"
+                return null
+            }
+            shellSubRegistered = true
+            lastConfigError = "推送服务器已连接"
+            PushConfig(url.trimEnd('/'), key, "shell-device:${credentials.id}")
+        } catch (error: Exception) {
+            lastConfigError = when (stage) {
+                "生成设备凭证" -> "设备凭证初始化失败（${error.javaClass.simpleName}）"
+                "注册设备" -> "设备注册请求失败（${error.javaClass.simpleName}）"
+                "获取推送配置" -> "获取推送配置请求失败（${error.javaClass.simpleName}）"
+                else -> "推送连接失败（${error.javaClass.simpleName}）"
+            }
+            null
         }
-        if (!config.optBoolean("configured")) return null
-        val url = config.optString("supabaseUrl")
-        val key = config.optString("anonKey")
-        if (url.isBlank() || key.isBlank()) return null
-        shellSubRegistered = true
-        PushConfig(url.trimEnd('/'), key, "shell-device:${credentials.id}")
-    }.getOrNull()
+    }
 
     /** 跑一条 WebSocket 直到断开；返回是否属于正常关闭。 */
     private fun runSocket(config: PushConfig): Boolean {
