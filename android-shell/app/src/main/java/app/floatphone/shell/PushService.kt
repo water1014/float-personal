@@ -47,13 +47,64 @@ class PushService : Service() {
         private const val CH_MESSAGES = "shell_messages"
         private const val CH_CALLS = "shell_calls"
         private const val NOTIF_FG_ID = 1
-        private var running = false
+        @Volatile private var running = false
+        @Volatile private var instance: PushService? = null
 
         fun start(context: Context) {
             if (running) return
             val intent = Intent(context, PushService::class.java)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
             else context.startService(intent)
+        }
+
+        /** Called by the trusted local WebView after it reads the user's own cloud settings. */
+        fun configurePersonalPush(
+            context: Context,
+            supabaseUrl: String,
+            anonKey: String,
+            serviceKey: String,
+            userId: String,
+        ): Boolean {
+            val parsed = runCatching { android.net.Uri.parse(supabaseUrl.trim().trimEnd('/')) }.getOrNull()
+                ?: return false
+            if (
+                !parsed.scheme.equals("https", true)
+                || parsed.host.isNullOrBlank()
+                || !parsed.host!!.endsWith(".supabase.co", true)
+                || parsed.port !in listOf(-1, 443)
+                || anonKey.isBlank() || anonKey.length > 4096
+                || serviceKey.isBlank() || serviceKey.length > 4096
+                || userId != "owner"
+            ) return false
+
+            start(context)
+            thread(name = "shell-personal-push-config") {
+                var target: PushService? = null
+                for (attempt in 0 until 50) {
+                    target = instance
+                    if (target != null) break
+                    runCatching { Thread.sleep(100) }
+                }
+                target?.registerPersonalConfig(
+                    parsed.toString().trimEnd('/'),
+                    anonKey.trim(),
+                    serviceKey.trim(),
+                    userId,
+                )
+            }
+            return true
+        }
+
+        fun clearPersonalPushConfig(context: Context): Boolean {
+            context.getSharedPreferences("float_shell_push", Context.MODE_PRIVATE).edit()
+                .remove("personal_supabase_url")
+                .remove("personal_anon_key")
+                .remove("personal_user_id")
+                .remove("registered_device_id")
+                .apply()
+            instance?.socket?.cancel()
+            instance?.loopThread?.interrupt()
+            return true
         }
     }
 
@@ -63,6 +114,7 @@ class PushService : Service() {
         .build()
 
     private var socket: WebSocket? = null
+    @Volatile private var loopThread: Thread? = null
     private var stopped = false
     private var msgSeq = 2
     private var notifId = 100
@@ -77,9 +129,10 @@ class PushService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        instance = this
         createChannels()
-        startForeground(NOTIF_FG_ID, buildKeepAliveNotification("等待连接…"))
-        thread(name = "shell-push-loop") { connectionLoop() }
+        startForeground(NOTIF_FG_ID, buildKeepAliveNotification("等待个人云配置…"))
+        loopThread = thread(name = "shell-push-loop") { connectionLoop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -87,6 +140,7 @@ class PushService : Service() {
     override fun onDestroy() {
         stopped = true
         running = false
+        if (instance === this) instance = null
         socket?.cancel()
         super.onDestroy()
     }
@@ -170,79 +224,83 @@ class PushService : Service() {
         return DeviceCredentials(deviceId, token)
     }
 
-    /** Register this installation, then fetch only the public Realtime connection settings. */
-    private fun fetchConfig(): PushConfig? {
-        var stage = "初始化推送连接"
-        return try {
-            val baseUrl = BuildConfig.PUSH_SERVER_URL.trimEnd('/')
-            if (!baseUrl.startsWith("https://")) {
-                lastConfigError = "推送服务器地址无效"
-                return null
-            }
-            stage = "生成设备凭证"
-            val credentials = deviceCredentials()
-            val registrationBody = JSONObject()
-                .put("deviceId", credentials.id)
-                .put("token", credentials.token)
-                .toString()
-                .toRequestBody("application/json".toMediaType())
-            val registration = Request.Builder()
-                .url("$baseUrl/api/push/shell/register")
-                .post(registrationBody)
-                .build()
-            stage = "注册设备"
-            client.newCall(registration).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val detail = runCatching {
-                        JSONObject(response.body?.string().orEmpty()).optString("error")
-                    }.getOrDefault("")
-                    lastConfigError = "设备注册失败 HTTP ${response.code}" +
-                        if (detail.isNotBlank()) "（$detail）" else ""
-                    return null
+    /**
+     * Register against the user's personal Supabase gateway. The service_role key
+     * is used only for this one HTTPS request and is never persisted by Android.
+     */
+    private fun registerPersonalConfig(
+        supabaseUrl: String,
+        anonKey: String,
+        serviceKey: String,
+        userId: String,
+    ) {
+        thread(name = "shell-personal-push-register") {
+            try {
+                val credentials = deviceCredentials()
+                val body = JSONObject()
+                    .put("deviceId", credentials.id)
+                    .put("token", credentials.token)
+                    .toString()
+                    .toRequestBody("application/json".toMediaType())
+                val request = Request.Builder()
+                    .url("$supabaseUrl/functions/v1/ai-phone-push?action=shell-register")
+                    .header("x-ai-phone-service-key", serviceKey)
+                    .header("Accept", "application/json")
+                    .post(body)
+                    .build()
+                val responseText: String
+                val responseCode: Int
+                client.newCall(request).execute().use { response ->
+                    responseCode = response.code
+                    responseText = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val detail = runCatching { JSONObject(responseText).optString("error") }.getOrDefault("")
+                        throw IllegalStateException("HTTP $responseCode" + if (detail.isNotBlank()) "（$detail）" else "")
+                    }
                 }
+                val result = JSONObject(responseText)
+                if (!result.optBoolean("ok") || result.optString("userId") != userId) {
+                    throw IllegalStateException(result.optString("error").ifBlank { "个人云未确认设备注册" })
+                }
+                // anon key is public; service_role is deliberately not stored.
+                getSharedPreferences("float_shell_push", MODE_PRIVATE).edit()
+                    .putString("personal_supabase_url", supabaseUrl)
+                    .putString("personal_anon_key", anonKey)
+                    .putString("personal_user_id", userId)
+                    .putString("registered_device_id", credentials.id)
+                    .apply()
+                lastConfigError = "个人 Supabase 设备注册成功"
+                updateKeepAlive("个人云已连接，等待角色消息")
+                socket?.cancel()
+                loopThread?.interrupt()
+            } catch (error: Exception) {
+                lastConfigError = "个人云设备注册失败（${error.message ?: error.javaClass.simpleName}）"
+                updateKeepAlive("$lastConfigError，检查个人云部署后重试")
             }
+        }
+    }
 
-            val configRequest = Request.Builder()
-                .url("$baseUrl/api/push/shell/register?deviceId=${credentials.id}")
-                .header("Authorization", "Bearer ${credentials.token}")
-                .header("Accept", "application/json")
-                .get()
-                .build()
-            stage = "获取推送配置"
-            val config = client.newCall(configRequest).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val detail = runCatching {
-                        JSONObject(response.body?.string().orEmpty()).optString("error")
-                    }.getOrDefault("")
-                    lastConfigError = "获取配置失败 HTTP ${response.code}" +
-                        if (detail.isNotBlank()) "（$detail）" else ""
-                    return null
-                }
-                JSONObject(response.body?.string() ?: run {
-                    lastConfigError = "服务器返回了空配置"
-                    return null
-                })
-            }
-            if (!config.optBoolean("configured")) {
-                lastConfigError = "服务器尚未配置 Realtime"
+    /** Read only the public connection settings saved after personal-cloud registration. */
+    private fun fetchConfig(): PushConfig? {
+        return try {
+            val prefs = getSharedPreferences("float_shell_push", MODE_PRIVATE)
+            val url = prefs.getString("personal_supabase_url", "").orEmpty().trimEnd('/')
+            val anonKey = prefs.getString("personal_anon_key", "").orEmpty()
+            val userId = prefs.getString("personal_user_id", "").orEmpty()
+            if (url.isBlank() || anonKey.isBlank() || userId != "owner") {
+                lastConfigError = "尚未同步个人 Supabase 推送配置"
                 return null
             }
-            val url = config.optString("supabaseUrl")
-            val key = config.optString("anonKey")
-            if (url.isBlank() || key.isBlank()) {
-                lastConfigError = "服务器未返回 Supabase 连接参数"
+            val credentials = deviceCredentials()
+            val registeredDeviceId = prefs.getString("registered_device_id", "").orEmpty()
+            if (registeredDeviceId != credentials.id) {
+                lastConfigError = "设备尚未注册到当前个人云，请重新打开 Float 同步配置"
                 return null
             }
-            shellSubRegistered = true
-            lastConfigError = "推送服务器已连接"
-            PushConfig(url.trimEnd('/'), key, "shell-device:${credentials.id}")
+            lastConfigError = "个人 Supabase 已连接"
+            PushConfig(url, anonKey, userId)
         } catch (error: Exception) {
-            lastConfigError = when (stage) {
-                "生成设备凭证" -> "设备凭证初始化失败（${error.javaClass.simpleName}）"
-                "注册设备" -> "设备注册请求失败（${error.javaClass.simpleName}）"
-                "获取推送配置" -> "获取推送配置请求失败（${error.javaClass.simpleName}）"
-                else -> "推送连接失败（${error.javaClass.simpleName}）"
-            }
+            lastConfigError = "读取个人云推送配置失败（${error.javaClass.simpleName}）"
             null
         }
     }
@@ -317,10 +375,14 @@ class PushService : Service() {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 normal = true
+                lastConfigError = "Realtime 连接关闭（$code）"
                 synchronized(lock) { done = true; lock.notifyAll() }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                lastConfigError = "Realtime 连接失败" +
+                    (response?.code?.let { " HTTP $it" } ?: "") +
+                    (t.message?.takeIf { it.isNotBlank() }?.let { "（$it）" } ?: "")
                 synchronized(lock) { done = true; lock.notifyAll() }
             }
         }
