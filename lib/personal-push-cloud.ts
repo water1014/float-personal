@@ -359,3 +359,18 @@ export async function deployPersonalPushCloud(accessToken: string): Promise<Pers
   if (health.ready) await syncAndroidPersonalPushConfig();
   return state;
 }
+
+
+// Keep the native receiver configured when the WebView returns from background.
+if (typeof window !== "undefined" && isFloatAndroidShell()) {
+  const syncNativeReceiver = () => {
+    if (isPersonalPushCloudActive()) {
+      void syncAndroidPersonalPushConfig().catch(error => {
+        console.warn("[FloatPush] Android native receiver sync failed:", error);
+      });
+    }
+  };
+  window.addEventListener("float:android-resume", syncNativeReceiver);
+  window.addEventListener("pageshow", syncNativeReceiver);
+  syncNativeReceiver();
+}
