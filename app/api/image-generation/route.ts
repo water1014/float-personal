@@ -349,7 +349,7 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
 
     if (!apiKey) return { status: 400, body: { error: "缺少 NovelAI API Token" } };
     if (!prompt) return { status: 400, body: { error: "缺少提示词" } };
-    const containsCjk = /[\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\u3040-\\u30ff\\uac00-\\ud7af]/;
+    const containsCjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
     if (containsCjk.test(prompt) || containsCjk.test(input.negativePrompt || "")) {
       return {
         status: 400,
