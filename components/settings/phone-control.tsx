@@ -22,6 +22,14 @@ import {
   revokePhoneFolder,
   type FloatPhoneFile,
   type FloatScreenSnapshot,
+  getPhoneDeviceInfo,
+  getPhoneInstalledApps,
+  getPhoneNetworkInfo,
+  getPhoneSoundState,
+  readPhoneSensor,
+  getPhoneLocation,
+  getPhoneAppUsageStats,
+  openPhoneApp,
 } from "@/lib/android-device";
 
 export function PhoneControlSettings() {
@@ -39,6 +47,14 @@ export function PhoneControlSettings() {
   const [newItemName, setNewItemName] = useState("");
   const [newItemContent, setNewItemContent] = useState("");
   const [filePreview, setFilePreview] = useState<{ id: string; name: string; text: string } | null>(null);
+  const [deviceInfo, setDeviceInfo] = useState<Record<string, unknown> | null>(null);
+  const [installedApps, setInstalledApps] = useState<Array<Record<string, unknown>>>([]);
+  const [networkInfo, setNetworkInfo] = useState<Record<string, unknown> | null>(null);
+  const [soundInfo, setSoundInfo] = useState<Record<string, unknown> | null>(null);
+  const [sensorInfo, setSensorInfo] = useState<Record<string, unknown> | null>(null);
+  const [locationInfo, setLocationInfo] = useState<Record<string, unknown> | null>(null);
+  const [usageStats, setUsageStats] = useState<{ apps?: Array<{ packageName: string; foregroundTimeMs: number; lastUsedAt: number }>; error?: string } | null>(null);
+  const [devicePanelError, setDevicePanelError] = useState("");
 
   const refreshStatus = useCallback(() => {
     const next = isPhoneControlEnabled();
@@ -165,6 +181,23 @@ export function PhoneControlSettings() {
     }
   };
 
+  const refreshDevicePanels = () => {
+    setDevicePanelError("");
+    try {
+      const device = getPhoneDeviceInfo();
+      const apps = getPhoneInstalledApps();
+      const network = getPhoneNetworkInfo();
+      const sound = getPhoneSoundState();
+      setDeviceInfo(device);
+      setInstalledApps(Array.isArray(apps.apps) ? apps.apps as Array<Record<string, unknown>> : Array.isArray(apps.items) ? apps.items as Array<Record<string, unknown>> : []);
+      setNetworkInfo(network);
+      setSoundInfo(sound);
+      if (usageAccess) setUsageStats(getPhoneAppUsageStats(7));
+    } catch (error) {
+      setDevicePanelError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const runAction = (action: "back" | "home" | "recents" | "notifications" | "quick_settings") => {
     if (!refreshStatus()) return;
     performPhoneAction(action);
@@ -281,6 +314,35 @@ export function PhoneControlSettings() {
             </div>
           ) : <p className="mt-3 text-sm opacity-60">暂时无法读取：{snapshot.reason}</p>
         ) : <p className="mt-3 text-sm opacity-60">点击“读取”后，这里会显示当前页面可访问的文字。</p>}
+      </div>
+
+      <div className="rounded-2xl border p-4" style={{ borderColor: "var(--c-border)", background: "var(--c-card)" }}>
+        <div className="flex items-center justify-between gap-3">
+          <div><h3 className="font-semibold">设备信息与应用</h3><p className="mt-1 text-xs opacity-65">读取设备型号、系统版本、已安装应用和网络状态</p></div>
+          <button type="button" className="ui-btn ui-btn-outline" onClick={refreshDevicePanels}><RefreshCw size={15}/>刷新</button>
+        </div>
+        {devicePanelError ? <p className="mt-2 text-xs text-red-500">{devicePanelError}</p> : null}
+        {deviceInfo ? <pre className="mt-3 whitespace-pre-wrap break-all rounded-xl p-3 text-xs" style={{ background: "var(--c-bg-secondary)" }}>{JSON.stringify(deviceInfo, null, 2)}</pre> : <p className="mt-3 text-xs opacity-55">点击刷新读取设备信息。</p>}
+        {networkInfo ? <div className="mt-3 rounded-xl p-3 text-xs" style={{ background: "var(--c-bg-secondary)" }}><b>网络状态</b><pre className="mt-2 whitespace-pre-wrap break-all">{JSON.stringify(networkInfo, null, 2)}</pre></div> : null}
+        {installedApps.length > 0 ? <div className="mt-3"><p className="mb-2 text-sm font-medium">可启动应用（{installedApps.length}）</p><div className="flex flex-col gap-2">{installedApps.slice(0, 40).map((app, index) => {
+          const packageName = String(app.packageName ?? app.package ?? "");
+          const label = String(app.label ?? app.name ?? packageName);
+          return <div key={packageName || index} className="flex items-center gap-2 rounded-xl px-3 py-2" style={{ background: "var(--c-bg-secondary)" }}><span className="min-w-0 flex-1 truncate text-sm">{label}</span><button type="button" disabled={!packageName} className="ui-btn ui-btn-outline" onClick={() => openPhoneApp(packageName)}>打开</button></div>;
+        })}</div></div> : null}
+      </div>
+
+      <div className="rounded-2xl border p-4" style={{ borderColor: "var(--c-border)", background: "var(--c-card)" }}>
+        <div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold">声音与传感器</h3><p className="mt-1 text-xs opacity-65">读取铃声模式、勿扰状态和传感器数据</p></div><button type="button" className="ui-btn ui-btn-outline" onClick={() => setSoundInfo(getPhoneSoundState())}>刷新声音</button></div>
+        {soundInfo ? <pre className="mt-3 whitespace-pre-wrap break-all rounded-xl p-3 text-xs" style={{ background: "var(--c-bg-secondary)" }}>{JSON.stringify(soundInfo, null, 2)}</pre> : null}
+        <div className="mt-3 grid grid-cols-3 gap-2">{(["list", "light", "proximity", "motion", "direction", "steps"] as const).map(kind => <button key={kind} type="button" className="ui-btn ui-btn-outline text-xs" onClick={() => setSensorInfo(readPhoneSensor(kind))}>{({list:"传感器清单",light:"光线",proximity:"距离",motion:"运动",direction:"方向",steps:"计步"})[kind]}</button>)}</div>
+        {sensorInfo ? <pre className="mt-3 whitespace-pre-wrap break-all rounded-xl p-3 text-xs" style={{ background: "var(--c-bg-secondary)" }}>{JSON.stringify(sensorInfo, null, 2)}</pre> : null}
+        <button type="button" className="ui-btn ui-btn-outline mt-3 w-full" onClick={() => setLocationInfo(getPhoneLocation())}>读取当前位置（仅点击时请求）</button>
+        {locationInfo ? <pre className="mt-2 whitespace-pre-wrap break-all rounded-xl p-3 text-xs" style={{ background: "var(--c-bg-secondary)" }}>{JSON.stringify(locationInfo, null, 2)}</pre> : null}
+      </div>
+
+      <div className="rounded-2xl border p-4" style={{ borderColor: "var(--c-border)", background: "var(--c-card)" }}>
+        <div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold">应用使用统计</h3><p className="mt-1 text-xs opacity-65">最近 7 天的前台使用时长</p></div><button type="button" className="ui-btn ui-btn-outline" disabled={!usageAccess} onClick={() => setUsageStats(getPhoneAppUsageStats(7))}>读取</button></div>
+        {usageStats?.apps?.length ? <div className="mt-3 flex flex-col gap-2">{usageStats.apps.slice(0, 20).map(app => <div key={app.packageName} className="flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs" style={{ background: "var(--c-bg-secondary)" }}><span className="min-w-0 flex-1 truncate">{app.packageName}</span><b>{Math.round(app.foregroundTimeMs / 60000)} 分钟</b></div>)}</div> : <p className="mt-3 text-xs opacity-55">{usageAccess ? usageStats?.error || "点击读取查看统计。" : "先授权 Android 使用情况访问权限。"}</p>}
       </div>
 
       <div className="rounded-2xl border p-4" style={{ borderColor: "var(--c-border)", background: "var(--c-card)" }}>
