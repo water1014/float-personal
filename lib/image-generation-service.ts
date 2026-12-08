@@ -839,7 +839,9 @@ export async function generateImageFromConfiguredApi(params: {
       source: "generated",
       characterId: selectedCharacter?.id,
       characterName: selectedCharacter?.name,
-      prompt: fullPrompt,
+      // Keep the user's original-language prompt in Float's gallery.
+      // The translated English prompt is only for the NovelAI request.
+      prompt: rawPrompt,
       fileName: generatedImageFilename(description, mimeType),
     });
     return {
@@ -847,7 +849,7 @@ export async function generateImageFromConfiguredApi(params: {
       dataUrl: `data:${mimeType};base64,${data.b64}`,
       blob,
       mimeType,
-      prompt: fullPrompt,
+      prompt: rawPrompt,
       usedReferenceImage: false,
       revisedPrompt: data.revisedPrompt,
     };
