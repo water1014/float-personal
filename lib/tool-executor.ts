@@ -1161,9 +1161,12 @@ async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionCo
     if (!isSupportedChatToolContext(context)) {
         return { name: call.name, success: false, error: "手机控制工具仅可在用户与角色的聊天中使用。" };
     }
-    const capability = getInternalCapability(PHONE_CONTROL_CAPABILITY_ID);
-    if (!capability || !capability.enabled || capability.mode === "off") {
-        return { name: call.name, success: false, error: "手机本体读取能力未启用（请在工具箱的内置能力中主动开启）" };
+    const phoneCapability = getInternalCapability(PHONE_CONTROL_CAPABILITY_ID);
+    const bridgeCapability = getInternalCapability(REALITY_BRIDGE_CAPABILITY_ID);
+    const phoneEnabled = Boolean(phoneCapability?.enabled && phoneCapability.mode !== "off");
+    const bridgeEnabled = Boolean(bridgeCapability?.enabled && bridgeCapability.mode !== "off");
+    if (!phoneEnabled && !bridgeEnabled) {
+        return { name: call.name, success: false, error: "「现实桥」或「手机本体读取」能力尚未启用，请在工具箱的内置能力中开启其中一项。" };
     }
     if (!isFloatAndroidShell()) {
         return { name: call.name, success: false, error: "当前环境不是 Float Android Shell，无法访问真实手机" };
