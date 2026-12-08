@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.BatteryManager
 import android.os.Process
+import android.os.PowerManager
 import android.os.Bundle
 import android.util.Base64
 import android.util.Log
@@ -67,6 +68,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var assetLoader: WebViewAssetLoader
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var nativeBackCallback: OnBackInvokedCallback? = null
+    private var keepAliveGuideShownThisSession = false
+    private var returnedFromKeepAliveSettings = false
     // Keep the last successfully rendered local page so a broken static route
     // can always be escaped with Android back instead of trapping the WebView.
     private var lastSuccessfulMainFrameUrl: String? = null
@@ -137,6 +140,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) PushService.start(this)
+        showKeepAliveGuideIfNeeded()
     }
 
     private var pendingWebPermissionRequest: android.webkit.PermissionRequest? = null
@@ -163,6 +167,17 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         runCatching { PhoneAlarmScheduler.rescheduleIfPermissionChanged(this) }
+        if (returnedFromKeepAliveSettings) {
+            returnedFromKeepAliveSettings = false
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || power.isIgnoringBatteryOptimizations(packageName)) {
+                getSharedPreferences("float_shell_push", MODE_PRIVATE)
+                    .edit().putBoolean("keepalive_guide_confirmed", true).apply()
+                Toast.makeText(this, "后台电池限制已放宽", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "还可以继续在 vivo 设置中允许自启动和后台运行", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -456,7 +471,63 @@ class MainActivity : AppCompatActivity() {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             PushService.start(this)
+            showKeepAliveGuideIfNeeded()
         }
+    }
+
+    private fun showKeepAliveGuideIfNeeded(force: Boolean = false) {
+        if (isFinishing || isDestroyed || keepAliveGuideShownThisSession) return
+        val prefs = getSharedPreferences("float_shell_push", MODE_PRIVATE)
+        if (!force && prefs.getBoolean("keepalive_guide_confirmed", false)) return
+        val lastDismissed = prefs.getLong("keepalive_guide_dismissed_at", 0L)
+        if (!force && System.currentTimeMillis() - lastDismissed < 24L * 60L * 60L * 1000L) return
+        keepAliveGuideShownThisSession = true
+
+        AlertDialog.Builder(this)
+            .setTitle("开启 Float 后台保活")
+            .setMessage(
+                "为了让角色在 Float 退到后台、锁屏后仍能发送消息，需要允许后台连接。\n\n" +
+                    "建议 vivo 手机完成两项设置：\n" +
+                    "① 电池与性能 / 后台耗电管理：允许 Float 高耗电运行或不限制后台活动。\n" +
+                    "② 应用管理 / 自启动：允许 Float 自启动；并在多任务界面锁定 Float。\n\n" +
+                    "系统会保留一条低打扰的「后台连接」通知。省电模式或系统强制停止仍可能中断连接。"
+            )
+            .setPositiveButton("允许后台运行") { _, _ ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    if (!power.isIgnoringBatteryOptimizations(packageName)) {
+                        returnedFromKeepAliveSettings = true
+                        runCatching {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:$packageName")
+                                )
+                            )
+                        }.onFailure {
+                            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                        }
+                    } else {
+                        prefs.edit().putBoolean("keepalive_guide_confirmed", true).apply()
+                        Toast.makeText(this, "系统电池限制已放宽", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    prefs.edit().putBoolean("keepalive_guide_confirmed", true).apply()
+                }
+            }
+            .setNeutralButton("打开应用设置") { _, _ ->
+                returnedFromKeepAliveSettings = true
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }
+            .setNegativeButton("稍后") { _, _ ->
+                prefs.edit().putLong("keepalive_guide_dismissed_at", System.currentTimeMillis()).apply()
+            }
+            .setOnCancelListener {
+                prefs.edit().putLong("keepalive_guide_dismissed_at", System.currentTimeMillis()).apply()
+            }
+            .show()
     }
 
     override fun onDestroy() {
@@ -506,6 +577,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     inner class ShellBridge {
+        @JavascriptInterface
+        fun showKeepAliveGuide() {
+            runOnUiThread { showKeepAliveGuideIfNeeded(force = true) }
+        }
+
         /**
          * Direct device-to-OpenCode Go HTTP transport. Requests are restricted to
          * the official HTTPS Go API host/path; API keys never pass through our server.
