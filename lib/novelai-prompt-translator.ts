@@ -58,19 +58,12 @@ function cleanTranslatedPrompt(value: string): string {
 function buildTranslationInstruction(source: string, strictRetry: boolean): string {
   return [
     strictRetry
-      ? "CRITICAL: Your previous output was invalid. Translate every Chinese, Japanese, or Korean character and return a complete English-only prompt."
-      : "Translate the following image prompt into a NovelAI-compatible English prompt.",
-    "Return ONLY English visual tags and short phrases separated by commas. No explanations, headings, markdown, quotes, or surrounding text.",
-    "Translate all Chinese, Japanese, and Korean words, labels, and phrases. Preserve existing English tags and technical tokens where possible.",
-    "Preserve every concrete detail: subjects, objects, location, lighting, direction, atmosphere, colors, spatial relationships, camera angle, framing, and subject placement.",
-    "Do not invent characters, faces, people, actions, props, styles, or camera angles that are not stated.",
-    "For an environment-only prompt, keep an environment-focused composition. Do not turn it into a portrait, close-up, or character illustration.",
-    "The final output MUST contain zero Chinese, Japanese, or Korean characters. If a term has no direct translation, describe its meaning in English rather than copying the original characters.",
-    "",
-    "Example: 窗帘缝里漏进来的一道白光落在灰暗的房间里",
-    "Example output: dimly lit room interior, a narrow beam of white sunlight filtering through a gap in the curtains, sunlight falling across the dark room, visible light rays, strong light and shadow contrast, quiet atmosphere, environment-focused composition, wide interior shot, no people",
-    "",
-    "Source prompt:",
+      ? "Translate this image prompt into complete English-only NovelAI tags."
+      : "Translate this image prompt into NovelAI-compatible English tags.",
+    "Output only comma-separated English visual tags. No explanations, headings, markdown, or quotes.",
+    "Preserve every stated detail, existing English tag, spatial relationship, composition, lighting, and color. Do not invent details.",
+    "Translate every Chinese, Japanese, and Korean word. Final output must contain zero CJK characters.",
+    "SOURCE:",
     source,
   ].join("\n");
 }
@@ -113,7 +106,7 @@ export async function translateNovelAiPrompt(
             // OpenCode Go DeepSeek models default to spending the output budget on reasoning.
             // Translation is a formatting task, so explicitly request no reasoning there.
             reasoningEffort: apiConfig.provider === "OpenCode Go" ? "none" : undefined,
-            max_tokens: retry === 0 ? 1800 : 3600,
+            max_tokens: retry === 0 ? 2400 : 6000,
             signal: controller.signal,
             // Reasoning models may put Chinese internal reasoning in reasoning_content
             // while leaving the user-facing translation in message.content empty.
