@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Copy, Image as ImageIcon, Trash2, X } from "lucide-react";
 import { loadMediaBlob, isMediaStoreRef } from "@/lib/media-cache-storage";
 import { generateImageFromConfiguredApi } from "@/lib/image-generation-service";
+import { rewriteImagePromptWithAI } from "@/lib/image-prompt-assistant";
 import {
   listImageGalleryItems,
   removeImageGalleryItem,
@@ -29,6 +30,10 @@ export function ImageGalleryPage() {
   const [promptDraft, setPromptDraft] = useState("");
   const [regenerating, setRegenerating] = useState(false);
   const [generationError, setGenerationError] = useState("");
+  const [rewriteInstruction, setRewriteInstruction] = useState("");
+  const [rewriteBusy, setRewriteBusy] = useState(false);
+  const [rewriteError, setRewriteError] = useState("");
+  const [aiPromptSuggestion, setAiPromptSuggestion] = useState("");
 
   const refresh = () => setItems(listImageGalleryItems());
   useEffect(() => {
@@ -71,6 +76,9 @@ export function ImageGalleryPage() {
   const openItem = (item: ImageGalleryItem) => {
     setSelected(item);
     setPromptDraft(item.prompt || "");
+    setAiPromptSuggestion("");
+    setRewriteInstruction("");
+    setRewriteError("");
   };
 
   const savePrompt = () => {
@@ -79,6 +87,24 @@ export function ImageGalleryPage() {
     const updated = { ...selected, prompt: promptDraft };
     setSelected(updated);
     refresh();
+  };
+
+  const askAIToRewritePrompt = async () => {
+    if (!selected || !promptDraft.trim() || rewriteBusy) return;
+    setRewriteBusy(true);
+    setRewriteError("");
+    setAiPromptSuggestion("");
+    try {
+      const suggestion = await rewriteImagePromptWithAI(promptDraft.trim(), {
+        characterId: selected.characterId,
+        instruction: rewriteInstruction.trim(),
+      });
+      setAiPromptSuggestion(suggestion);
+    } catch (error) {
+      setRewriteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRewriteBusy(false);
+    }
   };
 
   const regenerateFromPrompt = async () => {
@@ -151,6 +177,37 @@ export function ImageGalleryPage() {
               className="min-h-36 w-full resize-y rounded-xl border border-[var(--c-input-border)] bg-[var(--c-input)] p-3 ts-12 text-[var(--c-text)]"
             />
             {generationError && <p className="ts-11 text-red-500 whitespace-pre-wrap">{generationError}</p>}
+            <div className="rounded-xl border border-[var(--c-panel-border)] bg-[var(--c-panel)] p-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="ts-13 font-semibold">AI 提示词助手</span>
+                <span className="ts-10 opacity-55">先优化预览，不会直接生图</span>
+              </div>
+              <textarea
+                value={rewriteInstruction}
+                onChange={event => setRewriteInstruction(event.target.value)}
+                placeholder="想怎么调整？例如：更有电影感、改成广角室内构图、保留原本光线和物件……"
+                className="min-h-16 w-full resize-y rounded-lg border border-[var(--c-input-border)] bg-[var(--c-input)] p-2 ts-11 text-[var(--c-text)]"
+              />
+              <button type="button" className="ui-btn ui-btn-outline w-full" onClick={askAIToRewritePrompt} disabled={rewriteBusy || !promptDraft.trim()}>
+                {rewriteBusy ? "AI 正在整理提示词…" : "让 AI 帮我优化提示词"}
+              </button>
+              {rewriteError && <p className="ts-11 text-red-500 whitespace-pre-wrap">{rewriteError}</p>}
+              {aiPromptSuggestion && (
+                <div className="flex flex-col gap-2">
+                  <label className="ts-12 font-semibold">AI 优化建议，可继续编辑</label>
+                  <textarea
+                    value={aiPromptSuggestion}
+                    onChange={event => setAiPromptSuggestion(event.target.value)}
+                    className="min-h-28 w-full resize-y rounded-lg border border-[var(--c-input-border)] bg-[var(--c-input)] p-2 ts-11 text-[var(--c-text)]"
+                  />
+                  <div className="flex gap-2">
+                    <button type="button" className="ui-btn ui-btn-primary flex-1" onClick={() => { setPromptDraft(aiPromptSuggestion); setAiPromptSuggestion(""); }}>采用这版提示词</button>
+                    <button type="button" className="ui-btn ui-btn-outline" onClick={() => setAiPromptSuggestion("")}>暂不采用</button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="flex flex-wrap gap-2">
               <button type="button" className="ui-btn ui-btn-primary flex-1" onClick={savePrompt}>保存提示词</button>
               <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={regenerateFromPrompt} disabled={regenerating || !promptDraft.trim()}>
