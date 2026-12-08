@@ -110,7 +110,10 @@ export async function translateNovelAiPrompt(
             { role: "user", content: buildTranslationInstruction(source, retry > 0) },
           ], {
             temperature: 0,
-            max_tokens: 1800,
+            // OpenCode Go DeepSeek models default to spending the output budget on reasoning.
+            // Translation is a formatting task, so explicitly request no reasoning there.
+            reasoningEffort: apiConfig.provider === "OpenCode Go" ? "none" : undefined,
+            max_tokens: retry === 0 ? 1800 : 3600,
             signal: controller.signal,
             // Reasoning models may put Chinese internal reasoning in reasoning_content
             // while leaving the user-facing translation in message.content empty.
