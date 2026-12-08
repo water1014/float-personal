@@ -96,7 +96,7 @@ export function ImageGalleryPage() {
     const normalized = query.trim().toLocaleLowerCase();
     if (!normalized) return sourceItems;
     return sourceItems.filter(item =>
-      [item.fileName, item.characterName, item.prompt, sourceLabel(item.source)]
+      [item.fileName, item.characterName, item.caption, item.note, item.prompt, sourceLabel(item.source)]
         .some(value => value?.toLocaleLowerCase().includes(normalized)),
     );
   }, [filter, items, query]);
