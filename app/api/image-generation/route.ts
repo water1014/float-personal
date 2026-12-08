@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { ProxyAgent, type Dispatcher } from "undici";
 import JSZip from "jszip";
 import {
@@ -14,12 +16,14 @@ import {
   normalizeNovelAiSteps,
 } from "@/lib/novelai-image-config";
 
+export const runtime = "nodejs";
 export const maxDuration = 120;
 
 type ImageGenerationRequest = {
   provider?: "openai" | "novelai";
   apiKey?: string;
   baseUrl?: string;
+  novelaiProtocol?: "native" | "openai-compatible";
   model?: string;
   prompt?: string;
   size?: string;
@@ -54,6 +58,43 @@ function normalizeBaseUrl(baseUrl: string): string {
     .replace(/\/images$/i, "");
 }
 
+function isNonPublicAddress(address: string): boolean {
+  const version = isIP(address);
+  if (version === 4) {
+    const parts = address.split(".").map(Number);
+    const [a, b] = parts;
+    return a === 0 || a === 10 || a === 127
+      || (a === 100 && b >= 64 && b <= 127)
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && (b === 0 || b === 168))
+      || (a === 198 && (b === 18 || b === 19))
+      || a >= 224;
+  }
+  if (version === 6) {
+    const normalized = address.toLowerCase();
+    if (normalized.startsWith("::ffff:")) {
+      const mapped = normalized.slice(7);
+      if (isIP(mapped) === 4) return isNonPublicAddress(mapped);
+    }
+    const firstHextet = Number.parseInt(normalized.split(":")[0] || "0", 16);
+    return firstHextet < 0x2000 || firstHextet > 0x3fff;
+  }
+  return true;
+}
+
+async function assertPublicHttpsHost(hostname: string): Promise<void> {
+  const bareHost = hostname.replace(/^\[|\]$/g, "");
+  if (isIP(bareHost)) {
+    if (isNonPublicAddress(bareHost)) throw new Error("不允许访问本机或内网地址");
+    return;
+  }
+  const addresses = await lookup(bareHost, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some((entry) => isNonPublicAddress(entry.address))) {
+    throw new Error("代理域名必须解析到公开 IP 地址");
+  }
+}
+
 function buildImageUrl(baseUrl: string, mode: "generations" | "edits"): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, "");
   if (/\/images\/(?:generations|edits)$/i.test(trimmed)) {
@@ -63,14 +104,46 @@ function buildImageUrl(baseUrl: string, mode: "generations" | "edits"): string {
   return `${normalizeBaseUrl(trimmed)}/images/${mode}`;
 }
 
-function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string } | null {
-  const match = /^data:([^;]+);base64,([\s\S]+)$/.exec(dataUrl);
-  if (!match) return null;
-  const mimeType = match[1] || "image/png";
-  const buffer = Buffer.from(match[2], "base64");
-  return { blob: new Blob([buffer], { type: mimeType }), mimeType };
+const MAX_REFERENCE_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_REQUEST_BYTES = 32 * 1024 * 1024;
+
+async function readBoundedRequestBody(request: Request, maxBytes: number): Promise<string> {
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new RangeError("请求内容超过大小限制");
+  }
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new RangeError("请求内容超过大小限制");
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
 
+function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string } | null {
+  if (dataUrl.length > 28 * 1024 * 1024) return null;
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+  if (!match) return null;
+  const mimeType = match[1];
+  const base64 = match[2];
+  if (base64.length % 4 !== 0) return null;
+  const buffer = Buffer.from(base64, "base64");
+  if (!buffer.byteLength || buffer.byteLength > MAX_REFERENCE_IMAGE_BYTES) return null;
+  return { blob: new Blob([buffer], { type: mimeType }), mimeType };
+}
 function cleanBase64(value: string): { b64: string; mimeType?: string } {
   const match = /^data:([^;]+);base64,([\s\S]+)$/.exec(value.trim());
   if (match) return { mimeType: match[1], b64: match[2] };
@@ -125,19 +198,110 @@ function extractFromObject(data: unknown): ExtractedImage | null {
 async function externalFetch(url: string, init: RequestInit): Promise<Response> {
   const dispatcher = getProxyDispatcher();
   return dispatcher
-    ? fetch(url, { ...init, dispatcher } as RequestInit & { dispatcher: Dispatcher })
-    : fetch(url, init);
+    ? fetch(url, { ...init, dispatcher, redirect: "error" } as RequestInit & { dispatcher: Dispatcher })
+    : fetch(url, { ...init, redirect: "error" });
 }
 
-async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: string }> {
-  const res = await externalFetch(url, { method: "GET" });
-  if (!res.ok) {
-    const err = await res.text().catch(() => "");
-    throw new Error(`图片 URL 下载失败 ${res.status}: ${err.slice(0, 160)}`);
+
+
+async function withExternalFetchTimeout<T>(
+  url: string,
+  init: RequestInit,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 120_000);
+  try {
+    const response = await externalFetch(url, { ...init, signal: controller.signal });
+    // Keep the timeout active while consuming the body, not just until headers arrive.
+    return await consume(response);
+  } finally {
+    clearTimeout(timeout);
   }
-  const mimeType = res.headers.get("content-type") || "image/png";
-  const buffer = Buffer.from(await res.arrayBuffer());
-  return { b64: buffer.toString("base64"), mimeType };
+}
+
+const MAX_UPSTREAM_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_UPSTREAM_JSON_BYTES = 36 * 1024 * 1024;
+
+async function readBoundedResponseBuffer(response: Response, maxBytes: number): Promise<Buffer> {
+  const declaredLength = Number(response.headers.get("content-length") || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await response.body?.cancel();
+    throw new Error("上游返回内容超过大小限制");
+  }
+  if (!response.body) throw new Error("上游没有返回内容");
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new Error("上游返回内容超过大小限制");
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes);
+}
+
+async function readBoundedResponseJson(response: Response): Promise<unknown> {
+  const buffer = await readBoundedResponseBuffer(response, MAX_UPSTREAM_JSON_BYTES);
+  try {
+    return JSON.parse(buffer.toString("utf8"));
+  } catch {
+    throw new Error("上游返回的 JSON 格式无效");
+  }
+}
+
+const MAX_PROXY_IMAGE_BYTES = 25 * 1024 * 1024;
+
+async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: string }> {
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:") throw new Error("代理返回的图片链接必须使用 HTTPS");
+  await assertPublicHttpsHost(parsed.hostname);
+  return withExternalFetchTimeout(parsed.toString(), { method: "GET" }, async (res) => {
+    if (!res.ok) {
+      const err = await res.text().catch(() => "");
+      throw new Error(`图片 URL 下载失败 ${res.status}: ${err.slice(0, 160)}`);
+    }
+    const declaredLength = Number(res.headers.get("content-length") || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_PROXY_IMAGE_BYTES) {
+      throw new Error("代理返回的图片超过 25 MB 限制");
+    }
+    const responseType = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (responseType && !responseType.startsWith("image/") && responseType !== "application/octet-stream") {
+      throw new Error(`代理返回的不是图片文件（${responseType}）`);
+    }
+    if (!res.body) throw new Error("代理没有返回图片内容");
+    const reader = res.body.getReader();
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_PROXY_IMAGE_BYTES) {
+          await reader.cancel();
+          throw new Error("代理返回的图片超过 25 MB 限制");
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const buffer = Buffer.concat(chunks, totalBytes);
+    return {
+      b64: buffer.toString("base64"),
+      mimeType: responseType.startsWith("image/") ? responseType : "image/png",
+    };
+  });
 }
 
 async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -185,8 +349,18 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
 
     if (!apiKey) return { status: 400, body: { error: "缺少 NovelAI API Token" } };
     if (!prompt) return { status: 400, body: { error: "缺少提示词" } };
+    const containsCjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
+    if (containsCjk.test(prompt) || containsCjk.test(input.negativePrompt || "")) {
+      return {
+        status: 400,
+        body: { error: "NAI 只接收英文提示词：正向或负向提示词仍含有中日韩文字，已拦截请求，未发送给上游。" },
+      };
+    }
     if (prompt.length > 60_000) return { status: 400, body: { error: "NovelAI 提示词过长" } };
-    if (!isValidNovelAiModel(model)) return { status: 400, body: { error: "NovelAI 模型名格式无效" } };
+    if (model.length > 128 || /[\s\u0000-\u001f]/.test(model)
+      || (input.novelaiProtocol !== "openai-compatible" && !isValidNovelAiModel(model))) {
+      return { status: 400, body: { error: "NovelAI / 代理模型名格式无效" } };
+    }
     if (input.negativePrompt && input.negativePrompt.length > 60_000) {
       return { status: 400, body: { error: "NovelAI 负面提示词过长" } };
     }
@@ -206,9 +380,81 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
       return { status: 400, body: { error: "不支持的 NovelAI 调度器" } };
     }
 
+    const baseUrl = input.baseUrl?.trim() || "https://image.novelai.net";
+    let parsedBaseUrl: URL;
+    try {
+      parsedBaseUrl = new URL(baseUrl);
+    } catch {
+      return { status: 400, body: { error: "NovelAI API Base URL 格式无效" } };
+    }
+    if (parsedBaseUrl.protocol !== "https:" || parsedBaseUrl.username || parsedBaseUrl.password) {
+      return { status: 400, body: { error: "代理地址必须是公开的 HTTPS 地址" } };
+    }
+    try {
+      await assertPublicHttpsHost(parsedBaseUrl.hostname);
+    } catch {
+      return { status: 400, body: { error: "代理地址不能指向本机、内网或非公开 IP" } };
+    }
+
+    if (input.referenceImageDataUrl && input.novelaiProtocol !== "openai-compatible") {
+      return { status: 400, body: { error: "参考图编辑请切换到 OpenAI 兼容协议；NAI 原生协议当前仅支持文生图" } };
+    }
+
+    if (input.novelaiProtocol === "openai-compatible") {
+      const hasReferenceImage = typeof input.referenceImageDataUrl === "string" && input.referenceImageDataUrl.length > 0;
+      const url = buildImageUrl(baseUrl, hasReferenceImage ? "edits" : "generations");
+      const compatiblePrompt = input.negativePrompt
+        ? `${prompt}\n\nAvoid: ${input.negativePrompt}`
+        : prompt;
+      const compatibleSize = input.size === "832x1216" ? "1024x1536"
+        : input.size === "1216x832" ? "1536x1024"
+        : input.size || "1024x1024";
+      const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
+      let requestBody: BodyInit;
+      if (hasReferenceImage) {
+        const reference = dataUrlToBlob(input.referenceImageDataUrl!);
+        if (!reference) return { status: 400, body: { error: "参考图格式无效，请重新上传图片" } };
+        const form = new FormData();
+        form.append("model", model);
+        form.append("prompt", compatiblePrompt);
+        form.append("size", compatibleSize);
+        form.append("n", "1");
+        form.append("image", reference.blob, `reference.${reference.mimeType.split("/")[1] || "png"}`);
+        requestBody = form;
+      } else {
+        headers["Content-Type"] = "application/json";
+        requestBody = JSON.stringify({ model, prompt: compatiblePrompt, size: compatibleSize, n: 1 });
+      }
+      return await withExternalFetchTimeout(url, {
+        method: "POST",
+        headers,
+        body: requestBody,
+      }, async (res) => {
+        if (!res.ok) {
+          const detail = await res.text().catch(() => "");
+          return { status: 502, body: { error: `OpenAI 兼容生图代理失败 ${res.status}: ${detail.slice(0, 600)}` } };
+        }
+        const contentType = (res.headers.get("content-type") || "").toLowerCase();
+        if (contentType.startsWith("image/")) {
+          const buffer = await readBoundedResponseBuffer(res, MAX_UPSTREAM_IMAGE_BYTES);
+          return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
+        }
+        const json = await readBoundedResponseJson(res).catch(() => null);
+        const extracted = extractFromObject(json);
+        if (!extracted) {
+          return { status: 502, body: { error: "代理响应中没有识别到图片，请确认接口返回 OpenAI 图片格式（data[].b64_json 或 url）" } };
+        }
+        if (extracted.kind === "url") {
+          const image = await fetchImageUrl(extracted.url);
+          return { status: 200, body: { b64: image.b64, mimeType: image.mimeType, revisedPrompt: extracted.revisedPrompt } };
+        }
+        return { status: 200, body: { b64: extracted.b64, mimeType: extracted.mimeType || "image/png", revisedPrompt: extracted.revisedPrompt } };
+      });
+    }
+
     const { width, height } = getNovelAiResolution(input.size);
 
-    const url = "https://image.novelai.net/ai/generate-image";
+    const url = `${baseUrl.replace(/\/+$/, "")}/ai/generate-image`;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
@@ -244,46 +490,49 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
       parameters,
     });
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
-    let res: Response;
-    try {
-      res = await externalFetch(url, { method: "POST", headers, body, signal: controller.signal });
-    } finally {
-      clearTimeout(timeout);
-    }
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      return { status: 502, body: { error: `NovelAI 生图失败 ${res.status}: ${errText.slice(0, 600)}` } };
-    }
-
-    const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    const buffer = Buffer.from(await res.arrayBuffer());
-
-    // NovelAI 原生返回的是 zip 压缩包（内含 png）
-    if (contentType.includes("zip") || buffer.slice(0, 4).toString("hex") === "504b0304") {
-      const zip = await JSZip.loadAsync(buffer);
-      const files = Object.keys(zip.files);
-      const pngFilename = files.find(f => f.endsWith(".png")) || files[0];
-      if (!pngFilename) {
-        return { status: 502, body: { error: "NovelAI 返回的 ZIP 压缩包内未找到图片文件" } };
+    return await withExternalFetchTimeout(url, { method: "POST", headers, body }, async (res) => {
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return { status: 502, body: { error: `NovelAI 生图失败 ${res.status}: ${errText.slice(0, 600)}` } };
       }
-      const imageBuffer = await zip.files[pngFilename].async("nodebuffer");
-      return {
-        status: 200,
-        body: {
-          b64: imageBuffer.toString("base64"),
-          mimeType: "image/png",
-        },
-      };
-    }
 
-    if (contentType.startsWith("image/")) {
-      return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
-    }
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      const buffer = await readBoundedResponseBuffer(res, MAX_UPSTREAM_IMAGE_BYTES);
 
-    return { status: 502, body: { error: `NovelAI 返回了未知格式的响应 (${contentType || "unknown"})` } };
+      // NovelAI 原生返回的是 zip 压缩包（内含 png）
+      if (contentType.includes("zip") || buffer.slice(0, 4).toString("hex") === "504b0304") {
+        const zip = await JSZip.loadAsync(buffer);
+        const imageEntries = Object.entries(zip.files).filter(([name, entry]) =>
+          !entry.dir && name.toLowerCase().endsWith(".png") && !name.startsWith("/") && !name.split("/").includes("..")
+        );
+        const pngFilename = imageEntries[0]?.[0];
+        if (!pngFilename) {
+          return { status: 502, body: { error: "NovelAI 返回的 ZIP 压缩包内未找到有效 PNG 图片" } };
+        }
+        const zipEntry = zip.files[pngFilename] as typeof zip.files[string] & { _data?: { uncompressedSize?: number } };
+        const uncompressedSize = zipEntry._data?.uncompressedSize;
+        if (typeof uncompressedSize === "number" && uncompressedSize > MAX_UPSTREAM_IMAGE_BYTES) {
+          return { status: 502, body: { error: "NovelAI 解压后的图片超过 25 MB 限制" } };
+        }
+        const imageBuffer = await zipEntry.async("nodebuffer");
+        if (imageBuffer.byteLength > MAX_UPSTREAM_IMAGE_BYTES) {
+          return { status: 502, body: { error: "NovelAI 解压后的图片超过 25 MB 限制" } };
+        }
+        return {
+          status: 200,
+          body: {
+            b64: imageBuffer.toString("base64"),
+            mimeType: "image/png",
+          },
+        };
+      }
+
+      if (contentType.startsWith("image/")) {
+        return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
+      }
+
+      return { status: 502, body: { error: `NovelAI 返回了未知格式的响应 (${contentType || "unknown"})` } };
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const status = message.toLowerCase().includes("abort") ? 504 : 502;
@@ -332,45 +581,38 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
       });
     }
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
-    let res: Response;
-    try {
-      res = await externalFetch(url, { method: "POST", headers, body, signal: controller.signal });
-    } finally {
-      clearTimeout(timeout);
-    }
+    return await withExternalFetchTimeout(url, { method: "POST", headers, body }, async (res) => {
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return { status: 502, body: { error: `生图 API 错误 ${res.status}: ${errText.slice(0, 600)}` } };
+      }
 
-    const contentType = (res.headers.get("content-type") || "").toLowerCase();
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      return { status: 502, body: { error: `生图 API 错误 ${res.status}: ${errText.slice(0, 600)}` } };
-    }
+      if (contentType.startsWith("image/")) {
+        const buffer = await readBoundedResponseBuffer(res, MAX_UPSTREAM_IMAGE_BYTES);
+        return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
+      }
 
-    if (contentType.startsWith("image/")) {
-      const buffer = Buffer.from(await res.arrayBuffer());
-      return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
-    }
+      const json = await readBoundedResponseJson(res);
+      const extracted = extractFromObject(json);
+      if (!extracted) {
+        return { status: 502, body: { error: `生图 API 返回中没有找到图片字段：${JSON.stringify(Object.keys(json || {})).slice(0, 200)}` } };
+      }
 
-    const json = await res.json();
-    const extracted = extractFromObject(json);
-    if (!extracted) {
-      return { status: 502, body: { error: `生图 API 返回中没有找到图片字段：${JSON.stringify(Object.keys(json || {})).slice(0, 200)}` } };
-    }
+      if (extracted.kind === "url") {
+        const downloaded = await fetchImageUrl(extracted.url);
+        return { status: 200, body: { ...downloaded, revisedPrompt: extracted.revisedPrompt } };
+      }
 
-    if (extracted.kind === "url") {
-      const downloaded = await fetchImageUrl(extracted.url);
-      return { status: 200, body: { ...downloaded, revisedPrompt: extracted.revisedPrompt } };
-    }
-
-    return {
-      status: 200,
-      body: {
-        b64: extracted.b64,
-        mimeType: extracted.mimeType || "image/png",
-        revisedPrompt: extracted.revisedPrompt,
-      },
-    };
+      return {
+        status: 200,
+        body: {
+          b64: extracted.b64,
+          mimeType: extracted.mimeType || "image/png",
+          revisedPrompt: extracted.revisedPrompt,
+        },
+      };
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const status = message.toLowerCase().includes("abort") ? 504 : 502;
@@ -383,8 +625,15 @@ const IMAGE_STREAM_RESULT_MARKER = "@@RESULT@@";
 export async function POST(req: NextRequest) {
   let input: ImageGenerationRequest;
   try {
-    input = await req.json() as ImageGenerationRequest;
-  } catch {
+    const raw = await readBoundedRequestBody(req, MAX_IMAGE_REQUEST_BYTES);
+    input = JSON.parse(raw) as ImageGenerationRequest;
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      return NextResponse.json({ error: "请求体格式无效" }, { status: 400 });
+    }
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return NextResponse.json({ error: error.message }, { status: 413 });
+    }
     return NextResponse.json({ error: "请求体不是有效 JSON" }, { status: 400 });
   }
 

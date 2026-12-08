@@ -524,6 +524,22 @@
   overflow: hidden;
   min-height: 33px;
 }
+.rb-device-capabilities {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--rb-line);
+  border-radius: 14px;
+  background: var(--rb-bg);
+}
+.rb-device-capabilities p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--rb-sub);
+}
+.rb-device-capabilities b { color: var(--rb-text); }
 .rb-rfoot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; }
 .rb-rstate { font-size: 11px; color: var(--rb-sub); }
 

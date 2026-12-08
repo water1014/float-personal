@@ -34,6 +34,7 @@ import { MascotFloat } from "@/components/mascot/mascot-float";
 import { MascotPreviewHost } from "@/components/mascot/mascot-preview-host";
 import { useMusicControlsOptional } from "@/lib/music-context";
 import { PhoneResourcesApp, type ResourceSubPage } from "@/components/phone-resources-app";
+import { ImageGalleryApp } from "@/components/gallery/image-gallery-app";
 import { CheckPhoneApp } from "@/components/checkphone/checkphone-app";
 import { ShoppingApp } from "@/components/shopping/shopping-app";
 import { GameHubApp } from "@/components/game/game-hub-app";
@@ -1111,7 +1112,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   );
   const [savedTheme, setSavedTheme] = useState<ThemeProfile>(() => initialThemeProfile ?? readInitialThemeProfile());
   const [draftTheme, setDraftTheme] = useState<ThemeProfile>(() => initialThemeProfile ?? readInitialThemeProfile());
-  useEffect(() => {
+  // Keep the native back bridge in sync before the browser paints the newly opened app.
+  // A passive effect leaves a small window where an immediate edge-back can see stale state.
+  useLayoutEffect(() => {
     activeAppRef.current = activeApp;
   }, [activeApp]);
   // Listen for theme CSS updates from 小卷
@@ -1808,6 +1811,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       const stopWeixinCloudRealtimeSync = startWeixinCloudRealtimeSync();
       servicesStarted = true;
       cleanupWeixinCloudRealtimeSync = stopWeixinCloudRealtimeSync;
+      // 个人 Supabase Realtime：在本地存储完成水合后，把公开连接参数交给原生服务。
+      void import("@/lib/personal-push-cloud").then(m => m.syncAndroidPersonalPushConfig()).catch(err => {
+        console.warn("[PersonalPush] Android shell config sync failed:", err);
+      });
       // 离线推送回端合并：拉取服务端兜底生成的消息并落进聊天记录
       void import("@/lib/push-outbox-client").then(m => m.installServerOutboxConsumer()).catch(() => undefined);
       // 现实桥离线联动：规则/快照同步器（规则变更、切后台时刷新服务端快照）
@@ -2414,6 +2421,52 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
   // Mini chat window state
   const [showMiniChat, setShowMiniChat] = useState(false);
   const [miniSharePayload, setMiniSharePayload] = useState<ChatSharePayload | null>(null);
+
+  // Native Android edge-back must close the currently visible Float layer.
+  // The Android WebView cannot infer React's in-memory activeApp state from
+  // window.history, so expose an explicit synchronous bridge event instead.
+  useEffect(() => {
+    const onAndroidBack = (event: Event) => {
+      const detail = (event as CustomEvent<{ handled?: boolean }>).detail;
+      if (detail?.handled) return;
+
+      if (showMiniChat) {
+        setShowMiniChat(false);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (activeAppRef.current) {
+        activeAppRef.current = null;
+        setActiveApp(null);
+        setCustomAppLaunchContext(null);
+        setAppMarketLaunchContext(null);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (openFolderId) {
+        setOpenFolderId(null);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (showWidgetPicker) {
+        setShowWidgetPicker(false);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (showDesktopCustomizer) {
+        setShowDesktopCustomizer(false);
+        if (detail) detail.handled = true;
+        return;
+      }
+      if (editMode) {
+        setEditMode(false);
+        if (detail) detail.handled = true;
+      }
+    };
+    window.addEventListener("float:android-back", onAndroidBack);
+    return () => window.removeEventListener("float:android-back", onAndroidBack);
+  }, [showMiniChat, openFolderId, showWidgetPicker, showDesktopCustomizer, editMode]);
+
   const miniSessionRef = useRef<ChatSession | null>(null);
   const handleMiniChatClose = useCallback(() => setShowMiniChat(false), []);
   const handleMiniChatSessionChange = useCallback((session: ChatSession | null) => {
@@ -4017,6 +4070,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
           onNotice={setNotice}
         />
       );
+    }
+
+    if (activeApp === "gallery") {
+      return <ImageGalleryApp onClose={() => setActiveApp(null)} />;
     }
 
     if (activeApp === "resources") {

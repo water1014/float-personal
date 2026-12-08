@@ -1,4 +1,5 @@
 import type { InternalCapabilityConfig } from "./settings-types";
+import { isFloatAndroidShell } from "./android-device";
 import { isAgentComputerConfigured, isContainerComputer } from "./agent-computer";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { loadBridgeDataItems, loadBridgeShortcutActions, parseBridgeActionParameterSchema } from "./reality-bridge/storage";
@@ -16,6 +17,7 @@ export const LOCAL_DATA_LIBRARY_CAPABILITY_ID = "local_data_library";
 export const TOOLBOX_MANAGEMENT_CAPABILITY_ID = "toolbox_management";
 export const TIMED_WAKE_CAPABILITY_ID = "timed_wake";
 export const REALITY_BRIDGE_CAPABILITY_ID = "reality_bridge_send";
+export const PHONE_CONTROL_CAPABILITY_ID = "phone_control";
 
 export type InternalToolDefinition = {
     name: string;
@@ -23,6 +25,183 @@ export type InternalToolDefinition = {
     parameterSchema: string;
     usageGuide?: string;
 };
+
+const PHONE_SCREEN_PARAMETER_SCHEMA = JSON.stringify({ type: "object", properties: {} });
+const PHONE_USAGE_PARAMETER_SCHEMA = JSON.stringify({ type: "object", properties: { days: { type: "integer", minimum: 1, maximum: 30, description: "统计最近几天，1 到 30，默认 1" } } });
+const PHONE_FOLDER_LIST_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        documentId: { type: "string", description: "目录 ID；首次调用留空以查看用户授权的根目录" },
+    },
+});
+const PHONE_SCHEDULE_RANGE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        startMs: { type: "integer", description: "查询起始时间，Unix 毫秒；默认过去 30 天" },
+        endMs: { type: "integer", description: "查询结束时间，Unix 毫秒；默认未来 180 天" },
+    },
+});
+const PHONE_SCHEDULE_WRITE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        description: { type: "string", maxLength: 4000 },
+        startMs: { type: "integer", description: "开始时间，Unix 毫秒" },
+        endMs: { type: "integer", description: "结束时间，Unix 毫秒" },
+        location: { type: "string", maxLength: 500 },
+    },
+    required: ["title", "startMs", "endMs"],
+});
+const PHONE_SCHEDULE_CHANGE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        eventId: { type: "integer", description: "必须来自最近一次系统日历查询的事件 ID" },
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        description: { type: "string", maxLength: 4000 },
+        startMs: { type: "integer" },
+        endMs: { type: "integer" },
+        location: { type: "string", maxLength: 500 },
+    },
+    required: ["eventId", "title", "startMs", "endMs"],
+});
+const PHONE_SCHEDULE_DELETE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: { eventId: { type: "integer", description: "必须来自系统日历查询的事件 ID" } },
+    required: ["eventId"],
+});
+
+const PHONE_SENSOR_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        kind: { type: "string", enum: ["light", "proximity", "motion", "direction", "steps", "list"], description: "传感器类型：光照、距离、运动、方向、计步或列出传感器" },
+    },
+    required: ["kind"],
+});
+const PHONE_ALARM_ADD_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        label: { type: "string", minLength: 1, maxLength: 100, description: "闹钟名称" },
+        hour: { type: "integer", minimum: 0, maximum: 23, description: "24 小时制小时" },
+        minute: { type: "integer", minimum: 0, maximum: 59, description: "分钟" },
+        repeatDays: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 }, description: "重复星期，1=周一，7=周日；空数组表示仅一次" },
+    },
+    required: ["label", "hour", "minute"],
+});
+const PHONE_ALARM_CHANGE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        id: { type: "string", description: "必须来自最近一次读取闹钟的 id" },
+        label: { type: "string", minLength: 1, maxLength: 100 },
+        hour: { type: "integer", minimum: 0, maximum: 23 },
+        minute: { type: "integer", minimum: 0, maximum: 59 },
+        repeatDays: { type: "array", items: { type: "integer", minimum: 1, maximum: 7 } },
+        enabled: { type: "boolean" },
+    },
+    required: ["id", "label", "hour", "minute", "repeatDays", "enabled"],
+});
+const PHONE_ALARM_DELETE_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: { id: { type: "string", description: "必须来自读取手机闹钟的结果" } },
+    required: ["id"],
+});
+
+const PHONE_FILE_READ_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: {
+        documentId: { type: "string", description: "从目录列表中获得的文件 ID" },
+    },
+    required: ["documentId"],
+});
+const PHONE_CONTROL_USAGE_GUIDE = [
+    "你可以在用户明确要求时读取 TA 的真实 Android 手机信息。所有读取都只发生在 Float Android Shell 中，并且需要用户事先开启系统无障碍权限或选择授权文件夹。",
+    "",
+    "安全边界：读取动作可在用户主动启用后执行；所有点击、滑动、输入、系统操作和启动应用都必须逐次经用户确认后才执行。不要声称已执行尚未获批的动作。不要尝试读取未授权文件夹。",
+    "",
+    "动作：读取手机设备信息",
+    "说明：读取手机品牌、型号和 Android 版本，无需额外权限。",
+    "示例：[执行动作:读取手机设备信息({})]",
+    "动作：列出已安装应用",
+    "说明：只列出有启动入口的应用名称和包名，不读取应用私有数据。",
+    "示例：[执行动作:列出已安装应用({})]",
+    "动作：读取手机网络",
+    "说明：读取当前网络类型、本机 IP、Wi-Fi 名称和信号强度。Android 可能因定位权限未开启而隐藏 Wi-Fi 名称。",
+    "示例：[执行动作:读取手机网络({})]",
+    "动作：读取手机传感器",
+    "说明：kind 可选 light（环境光 lux）、proximity（距离 cm）、motion（加速度）、direction（方位/俯仰/横滚）、steps（设备开机以来计步数）或 list（可用传感器清单）。计步首次需要用户授权身体活动权限。",
+    "示例：[执行动作:读取手机传感器({\"kind\":\"light\"})]",
+    "动作：读取手机定位",
+    "说明：仅当用户明确要求定位或基于当前位置执行任务时才读取。首次需授权位置权限；最多等待 60 秒获取实时定位，失败则返回最近一次定位，并标记 realtime 与 age_minutes。不要在用户未要求时主动读取或分享位置。",
+    "示例：[执行动作:读取手机定位({})]",
+    "动作：读取手机闹钟",
+    "说明：读取 Float 在本机保存的闹钟列表及精确闹钟权限状态。",
+    "示例：[执行动作:读取手机闹钟({})]",
+    "动作：添加手机闹钟",
+    "说明：在本机创建真实 Android 闹钟，hour 为 0-23，minute 为 0-59，repeatDays 使用 1=周一到 7=周日，空数组表示仅一次。响铃会持续播放，通知可稍后 5 分钟或关闭。创建前必须经过用户确认。",
+    "示例：[执行动作:添加手机闹钟({\"label\":\"起床\",\"hour\":7,\"minute\":30,\"repeatDays\":[1,2,3,4,5]})]",
+    "动作：修改手机闹钟",
+    "说明：只能使用读取列表返回的 id；修改前必须经过用户确认。",
+    "动作：删除手机闹钟",
+    "说明：只能使用读取列表返回的 id；删除前必须经过用户确认。",
+    "动作：读取系统日历日程",
+    "说明：读取 Android 系统日历中的事件，时间戳使用 Unix 毫秒。首次使用需授权日历权限。",
+    "示例：[执行动作:读取系统日历日程({})]",
+    "动作：添加系统日历日程",
+    "说明：请求添加真实系统日历事件，并默认设置提前 10 分钟提醒。创建前会弹出用户确认卡片。",
+    "示例：[执行动作:添加系统日历日程({\"title\":\"会议\",\"startMs\":1800000000000,\"endMs\":1800003600000})]",
+    "动作：修改系统日历日程",
+    "说明：只能使用读取日程时返回的 eventId。修改前会弹出用户确认卡片。",
+    "动作：删除系统日历日程",
+    "说明：只能使用读取日程时返回的 eventId。删除前会弹出用户确认卡片。",
+    "动作：读取手机声音状态",
+    "说明：读取铃声模式、勿扰状态，以及媒体/铃声/通知/闹钟音量，不修改任何设置。",
+    "示例：[执行动作:读取手机声音状态({})]",
+    "动作：读取手机电量",
+    "说明：读取当前电量百分比、是否充电、电池温度和电压，不需要额外权限。",
+    "示例：[执行动作:读取手机电量({})]",
+    "动作：读取手机应用使用时间",
+    "说明：读取最近 1 到 30 天各应用处于前台的累计时长。首次使用需要用户在 Android 的“使用情况访问权限”设置中手动允许 Float。只返回应用包名、前台时长和最近使用时间。",
+    "示例：[执行动作:读取手机应用使用时间({\"days\":1})]",
+    "动作：截取手机当前屏幕",
+    "说明：发起一次当前屏幕截图。Android 会弹出原生确认框，每次都必须由用户明确点击允许；截图可能包含隐私内容，不得后台或定时截取。",
+    "示例：[执行动作:截取手机当前屏幕({})]",
+    "",
+    "动作：读取手机当前屏幕",
+    "说明：读取当前前台窗口可访问的文字和控件信息，不是截图；密码字段会被跳过。",
+    "示例：[执行动作:读取手机当前屏幕({})]",
+    "动作：点击手机控件。参数 x/y 为屏幕节点 bounds 中心坐标，target 填写控件文字供用户核对。示例：[执行动作:点击手机控件({\"x\":520,\"y\":880,\"target\":\"打开设置\"})]",
+    "动作：滑动手机屏幕。参数 x1/y1 为起点，x2/y2 为终点，durationMs 可选，description 说明目的。示例：[执行动作:滑动手机屏幕({\"x1\":500,\"y1\":1200,\"x2\":500,\"y2\":400,\"description\":\"向下滚动页面\"})]",
+    "动作：在手机上输入文字。参数 text 为要输入的文字，确认卡片会完整展示。示例：[执行动作:在手机上输入文字({\"text\":\"你好\"})]",
+    "动作：执行手机系统操作。action 只能是 back、home、recents、notifications、quick_settings。示例：[执行动作:执行手机系统操作({\"action\":\"back\"})]",
+    "动作：启动手机应用。packageName 是 Android 应用包名，appName 仅用于确认卡片展示。示例：[执行动作:启动手机应用({\"packageName\":\"com.android.settings\",\"appName\":\"系统设置\"})]",
+    "",
+    "动作：列出手机授权文件夹",
+    "参数：documentId 可选；首次留空读取用户选定的根目录，之后可用目录 ID 进入子目录。",
+    "示例：[执行动作:列出手机授权文件夹({})]",
+    "",
+    "动作：读取手机文件",
+    "参数：documentId 必填，必须来自授权目录的列表结果。当前读取上限 20 MB，返回文本会截取以控制上下文长度。",
+    "示例：[执行动作:读取手机文件({\"documentId\":\"从目录列表取得的 ID\"})]",
+].join("\n");
+
+const PHONE_TAP_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: { x: { type: "integer" }, y: { type: "integer" }, target: { type: "string" } },
+    required: ["x", "y"],
+});
+const PHONE_SWIPE_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object",
+    properties: { x1: { type: "integer" }, y1: { type: "integer" }, x2: { type: "integer" }, y2: { type: "integer" }, durationMs: { type: "integer" }, description: { type: "string" } },
+    required: ["x1", "y1", "x2", "y2"],
+});
+const PHONE_TYPE_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object", properties: { text: { type: "string" } }, required: ["text"],
+});
+const PHONE_GLOBAL_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object", properties: { action: { type: "string", enum: ["back", "home", "recents", "notifications", "quick_settings"] } }, required: ["action"],
+});
+const PHONE_LAUNCH_PARAMETER_SCHEMA = JSON.stringify({
+    type: "object", properties: { packageName: { type: "string" }, appName: { type: "string" } }, required: ["packageName"],
+});
 
 const MEMORY_WRITE_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
@@ -605,27 +784,58 @@ function buildAgentComputerUsageGuide(): string {
 const SEND_FILE_PARAMETER_SCHEMA = JSON.stringify({
     type: "object",
     properties: {
-        url: { type: "string", description: "文件的完整 URL 地址" },
-        type: { type: "string", enum: ["audio", "image", "video", "file"], description: "文件类型" },
+        url: { type: "string", description: "已有文件的完整 URL；与 content/base64 二选一" },
+        content: { type: "string", description: "直接生成的 UTF-8 文件文本内容，适合 HTML、CSS、JS、Markdown、TXT、JSON、CSV、SVG 等文本文件，最多 2 MB" },
+        base64: { type: "string", description: "二进制文件的 Base64 内容，最多约 8 MB 解码后数据" },
+        filename: { type: "string", description: "要发送的文件名，必须包含正确扩展名" },
+        mimeType: { type: "string", description: "文件 MIME 类型，例如 text/html、text/markdown、application/pdf" },
+        type: { type: "string", enum: ["audio", "image", "video", "file"], description: "文件类型；普通文档、代码、HTML 使用 file" },
         title: { type: "string", description: "文件标题/描述（可选）" },
     },
-    required: ["url", "type"],
+    required: ["type"],
 });
+
+const SEND_FILE_SUBTOOLS: InternalToolDefinition[] = [
+    {
+        name: "发送文件",
+        description: "把你生成或修改完成的文件作为真实聊天附件发送给用户；不是代码块，也不是预览链接。",
+        parameterSchema: SEND_FILE_PARAMETER_SCHEMA,
+        usageGuide: [
+            "用户要求制作、生成、修改或交付文件时，必须调用此动作发送附件。",
+            "HTML、CSS、JS、SVG、Markdown、TXT、JSON、CSV 等文本文件使用 content，直接传完整文件内容；不需要服务器或 URL。",
+            "PDF、图片等二进制文件使用 base64。已有线上文件才使用 url。",
+            "HTML 附件会自动支持聊天内预览。预览代码块不等于发送附件，必须实际调用本动作。",
+            "修改用户附件时，先读取原文，再发送完整修改版新附件；不要只回复代码块、教程或让用户手动复制。",
+            "文件名必须带正确扩展名；普通 HTML 使用 type=file、mimeType=text/html。",
+        ].join("\n"),
+    },
+];
 
 const SEND_FILE_USAGE_GUIDE = [
     "以下是你获取指令的返回结果：",
     "服务：发送文件",
-    "用途：将外部 URL 文件（音频、图片、视频、文件）发送给{{user}}，{{user}}可以直接播放或下载。",
+    "用途：把你生成或修改完成的文件直接作为聊天附件交付给{{user}}，文件保存在 Float 本地；用户可以下载，HTML 文件还能在聊天中在线预览。",
     "",
-    "使用场景：当你通过其他工具（如音乐生成 API、图片生成 API）获取到文件 URL 后，用此工具将文件发送给{{user}}。",
+    "三种来源任选一种：",
+    "1. url：已有文件 URL。",
+    "2. content：直接提供 UTF-8 文本内容，适合 HTML、CSS、JS、Markdown、TXT、JSON、CSV、SVG 等文件，不需要服务器或外部网盘。",
+    "3. base64：提供二进制文件的 Base64 内容，适合 PDF、图片等二进制文件。",
+    "",
+    "用户让你修改附件时：先读取附件原文，以原文件为基础修改；保留原文件不覆盖。把修改结果作为新附件发送，文件名可用 原文件名-v2.ext。不要只回复代码块或修改建议。",
     "",
     "动作：发送文件",
     "参数：",
-    "  - url (string, 必填): 文件的完整 URL",
-    '  - type (string, 必填): 文件类型，可选 "audio"、"image"、"video"、"file"',
-    "  - title (string, 可选): 文件标题或描述",
+    "  - type (string, 必填): audio、image、video 或 file；普通文档/代码/HTML 使用 file",
+    "  - filename (string, 推荐): 文件名，必须带扩展名",
+    "  - mimeType (string, 推荐): MIME 类型",
+    "  - content (string, 可选): 文本文件完整内容，最多 2 MB",
+    "  - base64 (string, 可选): 二进制文件 Base64，解码后最多约 8 MB",
+    "  - url (string, 可选): 已存在文件 URL",
+    "  - title (string, 可选): 聊天卡片显示标题",
+    "",
     "示例：",
-    '[执行动作:发送文件({"url":"https://example.com/song.mp3","type":"audio","title":"为你写的歌"})]',
+    '[执行动作:发送文件({"type":"file","filename":"index.html","mimeType":"text/html","content":"<!doctype html><html><body><h1>Hello</h1></body></html>"})]',
+    '[执行动作:发送文件({"type":"file","filename":"report.pdf","mimeType":"application/pdf","base64":"...PDF_BASE64..."})]',
 ].join("\n");
 
 const LOCAL_DATA_LIST_PARAMETER_SCHEMA = JSON.stringify({
@@ -1180,6 +1390,15 @@ const TOOLBOX_MANAGEMENT_USAGE_GUIDE = [
 
 const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
     {
+        id: PHONE_CONTROL_CAPABILITY_ID,
+        name: "手机本体读取",
+        description: "在用户明确要求时读取用户真实 Android 手机当前屏幕，以及用户通过系统文件选择器明确授权的文件夹和文件。当前只提供读取能力。",
+        enabled: false,
+        mode: "auto",
+        createdAt: 0,
+        updatedAt: 0,
+    },
+    {
         id: REALITY_BRIDGE_CAPABILITY_ID,
         name: "现实桥",
         description: "你活在{{user}}的小手机里，而现实桥是通向 TA 真实世界的那座桥：透过它能看见{{user}}真实手机上的实时状态（电量、健康数据等），也能在 TA 的真实手机上做事（运行 TA 登记的快捷指令）。",
@@ -1236,8 +1455,8 @@ const BUILTIN_INTERNAL_CAPABILITIES: InternalCapabilityConfig[] = [
     {
         id: SEND_FILE_CAPABILITY_ID,
         name: "发送文件",
-        description: "将外部 URL 文件（音频、图片、视频）发送给{{user}}，{{user}}可以直接播放或下载。用于配合其他工具生成内容后交付给用户。",
-        enabled: false,
+        description: "将已有 URL 或直接生成的文本/Base64 文件作为附件发送给{{user}}，支持 HTML、代码、文档、图片、音视频。",
+        enabled: true,
         mode: "auto",
         createdAt: 0,
         updatedAt: 0,
@@ -1297,11 +1516,20 @@ export function getEnabledInternalCapabilities(appId?: string): InternalCapabili
         if (!item.enabled || item.mode === "off") return false;
         // 角色电脑是可插拔模块：没连接就不注入，模型完全看不见
         if (item.id === AGENT_COMPUTER_CAPABILITY_ID && !isAgentComputerConfigured()) return false;
+        if (item.id === PHONE_CONTROL_CAPABILITY_ID && !isFloatAndroidShell()) return false;
         return true;
     });
 }
 
 export function getInternalCapabilityToolDefinition(capability: InternalCapabilityConfig): InternalToolDefinition | null {
+    if (capability.id === PHONE_CONTROL_CAPABILITY_ID) {
+        return {
+            name: capability.name,
+            description: capability.description,
+            parameterSchema: "{}",
+            usageGuide: PHONE_CONTROL_USAGE_GUIDE,
+        };
+    }
     if (capability.id === MEMORY_WRITE_CAPABILITY_ID) {
         return {
             name: capability.name,
@@ -1412,7 +1640,16 @@ function realityBridgeSubTools(): InternalToolDefinition[] {
     }));
     // 一个数据项都没建时不要把「查看全部手机数据」交给角色：它读的就是数据项的
     // 快照，没有数据项就必然空手而归——角色白跑一轮，还会挤掉本该调用的快捷动作。
+    // Android APK 走本地原生桥，不依赖 iPhone 快捷指令或云端状态快照。
+    // 将手机本体能力直接并入「现实桥」，由同一能力开关管理。
+    const androidTools = isFloatAndroidShell()
+        ? PHONE_CONTROL_SUBTOOLS.map(tool => ({
+            ...tool,
+            description: `${tool.description}（Android 版现实桥：通过 Float APK 本地接口执行，按需请求系统授权）`,
+        }))
+        : [];
     return [
+        ...androidTools,
         ...shortcutTools,
         ...(dataItems.length > 0 ? [REALITY_BRIDGE_READ_ALL_TOOL] : []),
         ...dataTools,
@@ -1422,8 +1659,14 @@ function realityBridgeSubTools(): InternalToolDefinition[] {
 function buildRealityBridgeUsageGuide(): string {
     const lines = [
         "以下是你获取指令的返回结果：",
-        "「现实桥」是从小手机通往{{user}}真实世界的桥——桥那头就是 TA 的真实手机。你可以透过桥看见 TA 现实中的状态，也能在 TA 的真实手机上执行动作。可用动作如下。",
+        "「现实桥」是从小手机通往{{user}}真实世界的桥——桥那头就是 TA 的真实手机。Android APK 优先使用本地原生接口，不需要云备份或 Supabase；只有用户登记的跨设备快捷指令/状态快照才使用对应的云端通道。所有敏感读取和写入都必须遵循工具说明中的用户授权与确认要求。",
     ];
+    if (isFloatAndroidShell()) {
+        lines.push("", "Android 本地现实桥能力：以下动作直接通过 Float APK 与 Android 系统交互，不需要云端快照。读取只在用户明确提出相关请求时执行；点击、滑动、输入、启动应用等操作必须先向用户展示确认卡片。");
+        for (const tool of PHONE_CONTROL_SUBTOOLS) {
+            lines.push("", `动作：${tool.name}`, `说明：${tool.description}`, `示例：[执行动作:${tool.name}({})]`);
+        }
+    }
     for (const action of loadBridgeShortcutActions().filter(item => item.enabled)) {
         lines.push(
             "",
@@ -1458,6 +1701,12 @@ export function getInternalCapabilitySubToolDefinition(
     capability: InternalCapabilityConfig,
     name: string,
 ): InternalToolDefinition | null {
+    if (capability.id === SEND_FILE_CAPABILITY_ID) {
+        return SEND_FILE_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
+    if (capability.id === PHONE_CONTROL_CAPABILITY_ID) {
+        return PHONE_CONTROL_SUBTOOLS.find(tool => tool.name === name) ?? null;
+    }
     if (capability.id === NOTE_WALL_CAPABILITY_ID) {
         return NOTE_WALL_SUBTOOLS.find(tool => tool.name === name) ?? null;
     }
@@ -1482,6 +1731,8 @@ export function getInternalCapabilitySubToolDefinition(
 export function getInternalCapabilitySubToolDefinitions(
     capability: InternalCapabilityConfig,
 ): InternalToolDefinition[] {
+    if (capability.id === SEND_FILE_CAPABILITY_ID) return SEND_FILE_SUBTOOLS;
+    if (capability.id === PHONE_CONTROL_CAPABILITY_ID) return PHONE_CONTROL_SUBTOOLS;
     if (capability.id === NOTE_WALL_CAPABILITY_ID) {
         return NOTE_WALL_SUBTOOLS;
     }
@@ -1514,6 +1765,47 @@ export function findEnabledInternalSubToolDefinition(
     return null;
 }
 
+const PHONE_CONTROL_SUBTOOLS: InternalToolDefinition[] = [
+    { name: "读取系统日历日程", description: "读取 Android 系统日历事件；首次需要授权日历访问权限。", parameterSchema: PHONE_SCHEDULE_RANGE_SCHEMA },
+    { name: "添加系统日历日程", description: "向手机系统日历添加事件，默认提前 10 分钟提醒，必须等待用户确认后才写入。", parameterSchema: PHONE_SCHEDULE_WRITE_SCHEMA },
+    { name: "修改系统日历日程", description: "修改系统日历事件，eventId 必须来自读取结果，必须等待用户确认。", parameterSchema: PHONE_SCHEDULE_CHANGE_SCHEMA },
+    { name: "删除系统日历日程", description: "删除系统日历事件，eventId 必须来自读取结果，必须等待用户确认。", parameterSchema: PHONE_SCHEDULE_DELETE_SCHEMA },
+    { name: "读取手机传感器", description: "读取手机光照、距离、加速度、方向、计步传感器或列出可用传感器。计步需要身体活动权限。", parameterSchema: PHONE_SENSOR_SCHEMA },
+    { name: "读取手机定位", description: "仅在用户明确要求时读取手机当前位置；首次需要系统位置权限，优先实时定位，最长等待 60 秒，超时返回最近一次定位并标记数据年龄。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "读取手机闹钟", description: "读取 Float 在本机保存并由 Android AlarmManager 调度的闹钟。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "添加手机闹钟", description: "创建本机闹钟，支持重复星期。操作前必须等待用户确认；首次可能需要允许 Float 设置精确闹钟。", parameterSchema: PHONE_ALARM_ADD_SCHEMA },
+    { name: "修改手机闹钟", description: "修改本机闹钟的名称、时间、重复星期或启用状态，必须等待用户确认。id 必须来自读取结果。", parameterSchema: PHONE_ALARM_CHANGE_SCHEMA },
+    { name: "删除手机闹钟", description: "删除本机闹钟，必须等待用户确认。id 必须来自读取结果。", parameterSchema: PHONE_ALARM_DELETE_SCHEMA },
+
+    { name: "读取手机设备信息", description: "读取本机品牌、型号和 Android 版本。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "列出已安装应用", description: "列出手机上具有启动入口的应用名称与包名，不访问应用私有数据。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "读取手机网络", description: "读取当前网络类型、Wi-Fi 名称/信号和本机 IP；Wi-Fi 名称可能需要定位权限。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "读取手机声音状态", description: "读取铃声模式、勿扰状态和四路音量，不修改设置。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "读取手机电量", description: "读取设备当前电量、充电状态、温度和电压。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    { name: "读取手机应用使用时间", description: "读取最近 1 到 30 天各应用的前台使用时长，需要用户手动授予 Android 使用情况访问权限。", parameterSchema: PHONE_USAGE_PARAMETER_SCHEMA },
+    { name: "截取手机当前屏幕", description: "请求截取当前屏幕。每次都会弹出 Android 原生确认，用户允许后才会把单张截图交给角色。", parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA },
+    {
+        name: "读取手机当前屏幕",
+        description: "读取当前 Android 前台窗口可访问的文字与控件，不读取密码字段。",
+        parameterSchema: PHONE_SCREEN_PARAMETER_SCHEMA,
+    },
+    {
+        name: "列出手机授权文件夹",
+        description: "列出用户通过 Android 系统文件选择器明确授权的文件夹内容。",
+        parameterSchema: PHONE_FOLDER_LIST_PARAMETER_SCHEMA,
+    },
+    {
+        name: "读取手机文件",
+        description: "读取用户授权文件夹中的指定文件。documentId 必须来自该授权目录的列表结果。",
+        parameterSchema: PHONE_FILE_READ_PARAMETER_SCHEMA,
+    },
+    { name: "点击手机控件", description: "提出一次点击动作，必须等待用户在聊天确认卡片中批准后才执行。", parameterSchema: PHONE_TAP_PARAMETER_SCHEMA },
+    { name: "滑动手机屏幕", description: "提出一次屏幕滑动动作，必须等待用户批准后才执行。", parameterSchema: PHONE_SWIPE_PARAMETER_SCHEMA },
+    { name: "在手机上输入文字", description: "提出一次文字输入动作，确认卡片会展示完整文本，用户批准后才执行。", parameterSchema: PHONE_TYPE_PARAMETER_SCHEMA },
+    { name: "执行手机系统操作", description: "提出一次返回、主页、多任务、通知栏或快捷设置操作，必须等待用户批准。", parameterSchema: PHONE_GLOBAL_PARAMETER_SCHEMA },
+    { name: "启动手机应用", description: "提出启动指定 Android 应用的动作，必须等待用户批准。", parameterSchema: PHONE_LAUNCH_PARAMETER_SCHEMA },
+];
+
 function ensureBuiltinInternalCapabilities(items: InternalCapabilityConfig[]): InternalCapabilityConfig[] {
     let changed = false;
     for (const builtin of BUILTIN_INTERNAL_CAPABILITIES) {
@@ -1524,6 +1816,13 @@ function ensureBuiltinInternalCapabilities(items: InternalCapabilityConfig[]): I
         } else if (existing.name !== builtin.name || existing.description !== builtin.description) {
             existing.name = builtin.name;
             existing.description = builtin.description;
+            changed = true;
+        }
+        // Enable the built-in file-delivery capability for untouched default installs.
+        // A user who explicitly changed its settings (updatedAt > 0) keeps their choice.
+        if (builtin.id === SEND_FILE_CAPABILITY_ID && !existing?.enabled && existing?.updatedAt === 0) {
+            existing.enabled = true;
+            existing.mode = "auto";
             changed = true;
         }
     }

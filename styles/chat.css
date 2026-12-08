@@ -7226,3 +7226,96 @@
   background: currentColor;
   animation: chat-stream-cursor-blink 1s steps(2, start) infinite;
 }
+
+
+/* Float chat composer: compact WeChat-style row.
+   The composer layout is independent from message bubble/theme selectors. */
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] {
+  display: grid !important;
+  grid-template-columns: 42px minmax(0, 1fr) 36px 44px;
+  align-items: end;
+  column-gap: 8px;
+  row-gap: 8px;
+  padding: 8px 12px max(8px, env(safe-area-inset-bottom, 0px));
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-textarea {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 120px;
+  align-self: end;
+  padding: 9px 13px;
+  border: 1px solid var(--c-input-border);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--c-card) 82%, transparent);
+  line-height: 1.45;
+  resize: none;
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions {
+  display: contents;
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions > button:not(.chat-input-plus-button):not(.chat-input-send-button):not(.chat-input-regenerate-button) {
+  display: none !important;
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions > .chat-input-plus-button {
+  grid-column: 1;
+  grid-row: 1;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--c-input-border);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c-card) 82%, transparent);
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions > .chat-input-regenerate-button {
+  grid-column: 3;
+  grid-row: 1;
+  width: 36px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--c-input-border);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c-card) 82%, transparent);
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions > .chat-input-regenerate-button svg {
+  width: 19px;
+  height: 19px;
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions > .chat-input-send-button {
+  grid-column: 4;
+  grid-row: 1;
+  width: 42px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 20px;
+  color: var(--c-text-on-action, #fff);
+  background: var(--c-icon-active, var(--c-action-blue, #246bfd));
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions > .chat-input-send-button:disabled {
+  opacity: .42;
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions > .chat-input-plus-button svg,
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-input-actions > .chat-input-send-button svg {
+  width: 21px;
+  height: 21px;
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-plus-menu,
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-plugin-input-toolbar,
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-theater-mode-strip,
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-quote-bar,
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-sticker-search-suggest {
+  grid-column: 1 / -1;
+}
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-plus-menu,
+.chat-room-wrapper .chat-input-bar[data-ui="input"][data-input-mode="chat"] > .chat-plugin-input-toolbar {
+  grid-row: auto;
+}

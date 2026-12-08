@@ -1,5 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { ProxyAgent, fetch as undiciFetch, type Dispatcher } from "undici";
+
+export const runtime = "nodejs";
+
+function isNonPublicAddress(address: string): boolean {
+  const version = isIP(address);
+  if (version === 4) {
+    const [a, b, c] = address.split(".").map(Number);
+    return a === 0 || a === 10 || a === 127
+      || (a === 100 && b >= 64 && b <= 127)
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && (b === 0 || b === 168))
+      || (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100))
+      || (a === 203 && b === 0 && c === 113)
+      || a >= 224;
+  }
+  if (version === 6) {
+    const normalized = address.toLowerCase();
+    if (normalized.startsWith("::ffff:")) {
+      const mapped = normalized.slice(7);
+      if (isIP(mapped) === 4) return isNonPublicAddress(mapped);
+    }
+    const firstHextet = Number.parseInt(normalized.split(":")[0] || "0", 16);
+    return firstHextet < 0x2000 || firstHextet > 0x3fff
+      || normalized.startsWith("2001:db8:");
+  }
+  return true;
+}
+
+async function assertPublicHttpsUrl(value: string): Promise<URL> {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new Error("代理地址必须是公开的 HTTPS 地址");
+  }
+  const hostname = url.hostname.replace(/^\\[|\\]$/g, "");
+  if (isIP(hostname)) {
+    if (isNonPublicAddress(hostname)) throw new Error("不允许访问本机或内网地址");
+  } else {
+    const addresses = await lookup(hostname, { all: true, verbatim: true });
+    if (!addresses.length || addresses.some(entry => isNonPublicAddress(entry.address))) {
+      throw new Error("代理域名必须解析到公开 IP 地址");
+    }
+  }
+  return url;
+}
 
 type ModelListRequest = {
   apiKey?: string;
@@ -57,8 +104,8 @@ function extractModels(data: unknown): string[] {
 async function externalFetch(url: string, init: RequestInit): Promise<Response> {
   const dispatcher = getProxyDispatcher();
   return dispatcher
-    ? undiciFetch(url, { ...(init as Parameters<typeof undiciFetch>[1]), dispatcher }) as unknown as Response
-    : fetch(url, init);
+    ? undiciFetch(url, { ...(init as Parameters<typeof undiciFetch>[1]), dispatcher, redirect: "error" }) as unknown as Response
+    : fetch(url, { ...init, redirect: "error" });
 }
 
 export async function POST(req: NextRequest) {
@@ -69,7 +116,11 @@ export async function POST(req: NextRequest) {
     if (!apiKey) return NextResponse.json({ error: "缺少 API Key" }, { status: 400 });
     if (!baseUrl) return NextResponse.json({ error: "缺少 Base URL" }, { status: 400 });
 
-    const res = await externalFetch(buildModelsUrl(baseUrl), {
+    if (apiKey.length > 4096 || baseUrl.length > 2048) {
+      return NextResponse.json({ error: "API Key 或 Base URL 过长" }, { status: 400 });
+    }
+    const target = await assertPublicHttpsUrl(buildModelsUrl(baseUrl));
+    const res = await externalFetch(target.toString(), {
       method: "GET",
       headers: {
         Authorization: `Bearer ${apiKey}`,

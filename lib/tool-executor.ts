@@ -23,7 +23,7 @@ import {
 } from "./tool-storage";
 import { executeCustomAppToolCall } from "./custom-app-tool-runtime";
 import { characterWorkspace, agentComputerRequest, isAgentComputerConfigured } from "./agent-computer";
-import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
+import { AGENT_COMPUTER_CAPABILITY_ID, CALENDAR_MANAGEMENT_CAPABILITY_ID, LOCAL_DATA_LIBRARY_CAPABILITY_ID, MEMORY_WRITE_CAPABILITY_ID, MUSIC_CONTROL_CAPABILITY_ID, NOTE_WALL_CAPABILITY_ID, PHONE_CONTROL_CAPABILITY_ID, REALITY_BRIDGE_CAPABILITY_ID, SEND_FILE_CAPABILITY_ID, TIMED_WAKE_CAPABILITY_ID, TOOLBOX_MANAGEMENT_CAPABILITY_ID, getInternalCapability } from "./internal-capability-storage";
 import { bridgeConnection, loadBridgeDataItems, loadBridgeShortcutActions, readAllBridgeStateSnapshots, readBridgeStateSnapshot } from "./reality-bridge/storage";
 import { createShortcutCommand, deliverShortcutCommand, waitForShortcutCommand } from "./shortcut-command-client";
 import { loadMemoryEntriesByType, saveMemoryEntry } from "./memory-storage";
@@ -75,11 +75,50 @@ import { makeTimedWakeId, saveTimedWakeSchedule } from "./timed-wake-storage";
 import { resolveUserIdentity } from "./settings-storage";
 import { attachAbortSignal, isAbortError, throwIfAborted } from "./abort-utils";
 import {
+    isFloatAndroidShell,
+    isPhoneControlEnabled,
+    readPhoneScreen,
+    getPhoneFolder,
+    listPhoneFolder,
+    readPhoneFileBase64,
+    tapPhoneScreen,
+    swipePhoneScreen,
+    typeIntoPhone,
+    performPhoneAction,
+    openPhoneApp,
+    getPhoneBatteryInfo,
+    getPhoneDeviceInfo,
+    getPhoneInstalledApps,
+    getPhoneNetworkInfo,
+    getPhoneSoundState,
+    getPhoneLocation,
+    readPhoneSensor,
+    listPhoneSchedules,
+    addPhoneSchedule,
+    changePhoneSchedule,
+    deletePhoneSchedule,
+    listPhoneAlarms,
+    addPhoneAlarm,
+    changePhoneAlarm,
+    deletePhoneAlarm,
+    getPhoneAppUsageStats,
+    hasPhoneUsageAccess,
+    openPhoneUsageAccessSettings,
+    capturePhoneScreen,
+    type PhoneGlobalAction,
+} from "./android-device";
+import {
     deleteShortcutCommandMediaUrl,
     registerShortcutCommandMediaCleanup,
 } from "./shortcut-command-media-client";
 
 // ── Types ─────────────────────────────────────
+
+export type PhoneActionRequest = {
+    capabilityId: typeof PHONE_CONTROL_CAPABILITY_ID;
+    actionName: string;
+    args: Record<string, unknown>;
+};
 
 export type MemoryWriteRequest = {
     capabilityId: typeof MEMORY_WRITE_CAPABILITY_ID;
@@ -134,6 +173,7 @@ export type ToolResult = {
     userNotice?: string;
     pendingApproval?: boolean;
     pendingRequest?: MemoryWriteRequest;
+    pendingPhoneAction?: PhoneActionRequest;
     mediaAttachments?: MediaAttachment[];
 };
 
@@ -787,6 +827,7 @@ async function executeInternalTool(call: ToolCall, context?: ToolExecutionContex
     if (isMusicControlToolName(call.name)) return executeMusicControlTool(call, context);
     if (isCalendarToolName(call.name)) return executeCalendarTool(call, context);
     if (isLocalDataToolName(call.name)) return executeLocalDataTool(call);
+    if (isPhoneControlToolName(call.name)) return executePhoneControlTool(call, context);
     if (isToolboxManagementToolName(call.name)) return executeToolboxManagementTool(call);
     if (call.name === "发送文件") return executeSendFileTool(call);
     if (call.name === "角色电脑") return executeAgentComputerTool(call, context);
@@ -1086,6 +1127,528 @@ function stringArrayArg(args: Record<string, unknown>, key: string): string[] | 
     if (!Array.isArray(value)) return undefined;
     const items = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
     return items.length > 0 ? items : undefined;
+}
+
+function isPhoneControlToolName(name: string): boolean {
+    return name === "读取手机设备信息"
+        || name === "列出已安装应用"
+        || name === "读取手机网络"
+        || name === "读取手机声音状态"
+        || name === "读取手机定位"
+        || name === "读取手机传感器"
+        || name === "读取系统日历日程"
+        || name === "添加系统日历日程"
+        || name === "修改系统日历日程"
+        || name === "删除系统日历日程"
+        || name === "读取手机闹钟"
+        || name === "添加手机闹钟"
+        || name === "修改手机闹钟"
+        || name === "删除手机闹钟"
+        || name === "读取手机电量"
+        || name === "读取手机应用使用时间"
+        || name === "截取手机当前屏幕"
+        || name === "读取手机当前屏幕"
+        || name === "列出手机授权文件夹"
+        || name === "读取手机文件"
+        || name === "点击手机控件"
+        || name === "滑动手机屏幕"
+        || name === "在手机上输入文字"
+        || name === "执行手机系统操作"
+        || name === "启动手机应用";
+}
+
+async function executePhoneControlTool(call: ToolCall, context?: ToolExecutionContext): Promise<ToolResult> {
+    if (!isSupportedChatToolContext(context)) {
+        return { name: call.name, success: false, error: "手机控制工具仅可在用户与角色的聊天中使用。" };
+    }
+    const phoneCapability = getInternalCapability(PHONE_CONTROL_CAPABILITY_ID);
+    const bridgeCapability = getInternalCapability(REALITY_BRIDGE_CAPABILITY_ID);
+    const phoneEnabled = Boolean(phoneCapability?.enabled && phoneCapability.mode !== "off");
+    const bridgeEnabled = Boolean(bridgeCapability?.enabled && bridgeCapability.mode !== "off");
+    if (!phoneEnabled && !bridgeEnabled) {
+        return { name: call.name, success: false, error: "「现实桥」或「手机本体读取」能力尚未启用，请在工具箱的内置能力中开启其中一项。" };
+    }
+    if (!isFloatAndroidShell()) {
+        return { name: call.name, success: false, error: "当前环境不是 Float Android Shell，无法访问真实手机" };
+    }
+
+    try {
+
+        if (call.name === "读取手机传感器") {
+            const kind = typeof call.args.kind === "string" ? call.args.kind : "";
+            if (!["light", "proximity", "motion", "direction", "steps", "list"].includes(kind)) {
+                return { name: call.name, success: false, error: "传感器类型无效。" };
+            }
+            const result = readPhoneSensor(kind as "light" | "proximity" | "motion" | "direction" | "steps" | "list");
+            if (!result.ok) {
+                const permissionHint = result.error === "activity_recognition_permission_required"
+                    ? "已请求身体活动权限，请在 Android 弹窗中允许后重新询问。"
+                    : String(result.message || result.error || "读取传感器失败");
+                return { name: call.name, success: false, error: permissionHint, userNotice: "需要传感器权限或硬件支持" };
+            }
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2), userNotice: "已读取手机传感器" };
+        }
+
+        if (call.name === "读取手机定位") {
+            const result = getPhoneLocation();
+            if (!result.ok) {
+                const permissionHint = result.error === "location_permission_required"
+                    ? "已请求位置权限，请在 Android 弹窗中允许后重新询问。"
+                    : String(result.message || result.error || "读取手机定位失败");
+                return { name: call.name, success: false, error: permissionHint, userNotice: "需要手机位置权限" };
+            }
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify(result, null, 2),
+                userNotice: result.realtime === true ? "已获取实时手机位置" : "已返回最近一次手机位置",
+            };
+        }
+
+        if (call.name === "读取手机闹钟") {
+            const result = listPhoneAlarms();
+            if (!result.ok) return { name: call.name, success: false, error: String(result.error || "读取手机闹钟失败") };
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2), userNotice: "已读取手机闹钟" };
+        }
+
+        if (call.name === "添加手机闹钟" || call.name === "修改手机闹钟" || call.name === "删除手机闹钟") {
+            const validation = validatePhoneActionArgs(call.name, call.args);
+            if (validation) return { name: call.name, success: false, error: validation };
+            const request: PhoneActionRequest = {
+                capabilityId: PHONE_CONTROL_CAPABILITY_ID,
+                actionName: call.name,
+                args: { ...call.args, expectedPackageName: "__local_alarm__" },
+            };
+            return {
+                name: call.name,
+                success: true,
+                data: `闹钟操作已提交确认：${describePhoneAction(request)}。尚未更改本机闹钟。`,
+                pendingApproval: true,
+                pendingPhoneAction: request,
+                userNotice: "手机闹钟操作等待你确认",
+            };
+        }
+
+        if (call.name === "读取系统日历日程") {
+            const startMs = typeof call.args.startMs === "number" ? call.args.startMs : 0;
+            const endMs = typeof call.args.endMs === "number" ? call.args.endMs : 0;
+            const result = listPhoneSchedules(startMs, endMs);
+            if (!result.ok) {
+                const permissionHint = result.error === "calendar_permission_required"
+                    ? "已请求系统日历权限，请在 Android 弹窗中允许后重新询问。"
+                    : String(result.error || "读取系统日历失败");
+                return { name: call.name, success: false, error: permissionHint, userNotice: "需要系统日历权限" };
+            }
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2).slice(0, 16000), userNotice: "已读取系统日历" };
+        }
+
+        if (call.name === "添加系统日历日程" || call.name === "修改系统日历日程" || call.name === "删除系统日历日程") {
+            const validation = validatePhoneActionArgs(call.name, call.args);
+            if (validation) return { name: call.name, success: false, error: validation };
+            const request: PhoneActionRequest = {
+                capabilityId: PHONE_CONTROL_CAPABILITY_ID,
+                actionName: call.name,
+                args: { ...call.args, expectedPackageName: "__system_calendar__" },
+            };
+            return {
+                name: call.name,
+                success: true,
+                data: `日历操作已提交确认：${describePhoneAction(request)}。尚未写入系统日历。`,
+                pendingApproval: true,
+                pendingPhoneAction: request,
+                userNotice: "系统日历操作等待你确认",
+            };
+        }
+
+        if (call.name === "读取手机设备信息") {
+            const info = getPhoneDeviceInfo();
+            if (!info.ok) return { name: call.name, success: false, error: String(info.error || "读取设备信息失败") };
+            return { name: call.name, success: true, data: JSON.stringify(info, null, 2), userNotice: "已读取手机设备信息" };
+        }
+
+        if (call.name === "列出已安装应用") {
+            const result = getPhoneInstalledApps();
+            if (!result.ok) return { name: call.name, success: false, error: String(result.error || "读取应用列表失败") };
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2).slice(0, 16000), userNotice: "已读取已安装应用列表" };
+        }
+
+        if (call.name === "读取手机网络") {
+            const result = getPhoneNetworkInfo();
+            if (!result.ok) return { name: call.name, success: false, error: String(result.error || "读取网络信息失败") };
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2), userNotice: "已读取手机网络状态" };
+        }
+
+        if (call.name === "读取手机声音状态") {
+            const result = getPhoneSoundState();
+            if (!result.ok) return { name: call.name, success: false, error: "读取声音状态失败" };
+            return { name: call.name, success: true, data: JSON.stringify(result, null, 2), userNotice: "已读取手机声音状态" };
+        }
+
+        if (call.name === "读取手机电量") {
+            const battery = getPhoneBatteryInfo();
+            if (!battery.available) return { name: call.name, success: false, error: "暂时无法读取电池信息。" };
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify(battery, null, 2),
+                userNotice: "已读取手机电量",
+            };
+        }
+
+        if (call.name === "读取手机应用使用时间") {
+            if (!hasPhoneUsageAccess()) {
+                openPhoneUsageAccessSettings();
+                return {
+                    name: call.name,
+                    success: false,
+                    error: "尚未授予使用情况访问权限。已打开 Android 设置，请找到 Float 并允许“使用情况访问权限”，返回聊天后再问我一次。",
+                    userNotice: "需要你授权应用使用时间读取",
+                };
+            }
+            const days = typeof call.args.days === "number" ? call.args.days : 1;
+            const usage = getPhoneAppUsageStats(days);
+            if (!usage.ok) return { name: call.name, success: false, error: usage.error || "读取应用使用时间失败。" };
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify(usage, null, 2).slice(0, 12000),
+                userNotice: "已读取手机应用使用时间",
+            };
+        }
+
+        if (call.name === "截取手机当前屏幕") {
+            if (!isPhoneControlEnabled()) {
+                return { name: call.name, success: false, error: "Android 无障碍服务尚未授权。请先在手机本体连接设置中开启，然后重试。" };
+            }
+            const imageBase64 = await capturePhoneScreen();
+            const stored = await storeMediaBase64(imageBase64, "image/jpeg");
+            return {
+                name: call.name,
+                success: true,
+                data: "已按你的确认截取当前屏幕，并将单张截图作为图片附件提供给角色。",
+                mediaAttachments: [{ type: "image", url: stored.ref }],
+                userNotice: "已截取当前屏幕",
+            };
+        }
+
+        if (call.name === "读取手机当前屏幕") {
+            if (!isPhoneControlEnabled()) {
+                return { name: call.name, success: false, error: "Android 无障碍服务尚未授权。请先在手机本体连接设置中开启，然后重试。" };
+            }
+            const snapshot = readPhoneScreen();
+            if (!snapshot.available) {
+                return { name: call.name, success: false, error: `读取屏幕失败：${snapshot.reason}` };
+            }
+            const nodes = snapshot.nodes.slice(0, 180).map(node => ({
+                text: node.text,
+                description: node.description,
+                className: node.className,
+                clickable: node.clickable,
+                editable: node.editable,
+                scrollable: node.scrollable,
+                bounds: node.bounds,
+            }));
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify({ packageName: snapshot.packageName, window: snapshot.window, nodes }, null, 2).slice(0, 12000),
+                userNotice: "已读取当前手机屏幕",
+            };
+        }
+
+        if (call.name === "列出手机授权文件夹") {
+            const root = getPhoneFolder();
+            if (!root) {
+                return { name: call.name, success: false, error: "还没有授权文件夹。请先在 Float 设置 → 手机本体连接 → 手机文件夹中选择一个目录。" };
+            }
+            const requestedId = optionalStringArg(call.args, "documentId")?.trim();
+            const listing = listPhoneFolder(requestedId || root.id);
+            if (!listing.ok) {
+                return { name: call.name, success: false, error: `读取授权目录失败：${listing.error}` };
+            }
+            const items = listing.items.map(item => ({
+                id: item.id,
+                name: item.name,
+                type: item.isDirectory ? "folder" : item.mimeType,
+                size: item.size,
+                modified: item.modified,
+            }));
+            return {
+                name: call.name,
+                success: true,
+                data: JSON.stringify({ authorizedFolder: root.name, parentId: listing.parentId, items }, null, 2).slice(0, 12000),
+                userNotice: "已读取授权文件夹列表",
+            };
+        }
+
+        if (call.name === "点击手机控件"
+            || call.name === "滑动手机屏幕"
+            || call.name === "在手机上输入文字"
+            || call.name === "执行手机系统操作"
+            || call.name === "启动手机应用") {
+            const validation = validatePhoneActionArgs(call.name, call.args);
+            if (validation) return { name: call.name, success: false, error: validation };
+            if (!isPhoneControlEnabled()) {
+                return { name: call.name, success: false, error: "Android 无障碍服务尚未授权，无法发起手机操作。" };
+            }
+            const currentScreen = readPhoneScreen();
+            if (!currentScreen.available) {
+                return { name: call.name, success: false, error: "无法读取当前屏幕，手机操作未提交。" };
+            }
+            const request: PhoneActionRequest = {
+                capabilityId: PHONE_CONTROL_CAPABILITY_ID,
+                actionName: call.name,
+                args: { ...call.args, expectedPackageName: currentScreen.packageName },
+            };
+            const summary = describePhoneAction(request);
+            return {
+                name: call.name,
+                success: true,
+                data: `动作已提交给用户确认：${summary}。尚未执行。`,
+                pendingApproval: true,
+                pendingPhoneAction: request,
+                userNotice: "手机操作等待你确认",
+            };
+        }
+
+        const documentId = requiredStringArg(call.args, "documentId");
+        const base64 = readPhoneFileBase64(documentId);
+        if (!base64) {
+            return { name: call.name, success: false, error: "文件读取失败。请确认 documentId 来自当前授权目录，且文件不超过 20 MB。" };
+        }
+        const binary = atob(base64);
+        const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+        const content = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+        return {
+            name: call.name,
+            success: true,
+            data: content.slice(0, 12000) + (content.length > 12000 ? "\\n…（内容已截断，原文件未修改）" : ""),
+            userNotice: "已读取手机文件",
+        };
+    } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { name: call.name, success: false, error: message };
+    }
+}
+
+function validatePhoneActionArgs(name: string, args: Record<string, unknown>): string | null {
+    const numberArg = (key: string) => typeof args[key] === "number" && Number.isFinite(args[key]) ? Number(args[key]) : null;
+
+    if (name === "添加手机闹钟") {
+        const label = typeof args.label === "string" ? args.label.trim() : "";
+        const hour = numberArg("hour"), minute = numberArg("minute");
+        const days = args.repeatDays === undefined ? [] : args.repeatDays;
+        if (!label || label.length > 100 || hour === null || hour < 0 || hour > 23 || minute === null || minute < 0 || minute > 59) return "闹钟名称或时间无效。";
+        if (!Array.isArray(days) || days.some(day => !Number.isInteger(day) || Number(day) < 1 || Number(day) > 7)) return "重复星期必须是 1 到 7 的数组，空数组表示仅一次。";
+        return null;
+    }
+    if (name === "修改手机闹钟") {
+        const id = typeof args.id === "string" ? args.id.trim() : "";
+        const label = typeof args.label === "string" ? args.label.trim() : "";
+        const hour = numberArg("hour"), minute = numberArg("minute");
+        const days = args.repeatDays === undefined ? [] : args.repeatDays;
+        if (!id || id.length > 100 || !label || label.length > 100 || hour === null || hour < 0 || hour > 23 || minute === null || minute < 0 || minute > 59) return "闹钟 ID、名称或时间无效。";
+        if (!Array.isArray(days) || days.some(day => !Number.isInteger(day) || Number(day) < 1 || Number(day) > 7)) return "重复星期必须是 1 到 7 的数组。";
+        if (args.enabled !== undefined && typeof args.enabled !== "boolean") return "enabled 必须是布尔值。";
+        return null;
+    }
+    if (name === "删除手机闹钟") {
+        return typeof args.id === "string" && args.id.trim().length > 0 && args.id.length <= 100 ? null : "闹钟 ID 无效，必须来自读取结果。";
+    }
+    if (name === "添加系统日历日程") {
+        const title = typeof args.title === "string" ? args.title.trim() : "";
+        const start = numberArg("startMs"), end = numberArg("endMs");
+        if (!title || title.length > 200 || start === null || end === null || start <= 0 || end <= start) return "日程标题或时间无效。";
+        return null;
+    }
+    if (name === "修改系统日历日程") {
+        const id = numberArg("eventId"), title = typeof args.title === "string" ? args.title.trim() : "";
+        const start = numberArg("startMs"), end = numberArg("endMs");
+        if (id === null || id <= 0 || !title || title.length > 200 || start === null || end === null || start <= 0 || end <= start) return "日程 ID、标题或时间无效。";
+        return null;
+    }
+    if (name === "删除系统日历日程") {
+        const id = numberArg("eventId");
+        return id !== null && id > 0 ? null : "日程 ID 无效。";
+    }
+    if (name === "点击手机控件") {
+        const x = numberArg("x"), y = numberArg("y");
+        if (x === null || y === null || x < 0 || y < 0 || x > 10000 || y > 10000) return "点击坐标无效，请先读取当前屏幕并使用可见控件的坐标。";
+        return null;
+    }
+    if (name === "滑动手机屏幕") {
+        const coords = ["x1", "y1", "x2", "y2"].map(numberArg);
+        if (coords.some(value => value === null || value < 0 || value > 10000)) return "滑动坐标无效。";
+        return null;
+    }
+    if (name === "在手机上输入文字") {
+        const text = typeof args.text === "string" ? args.text : "";
+        if (!text.trim()) return "输入内容不能为空。";
+        if (text.length > 4000) return "输入内容超过 4000 字限制。";
+        return null;
+    }
+    if (name === "执行手机系统操作") {
+        const allowed = ["back", "home", "recents", "notifications", "quick_settings"];
+        return typeof args.action === "string" && allowed.includes(args.action) ? null : "不支持的系统操作。";
+    }
+    if (name === "启动手机应用") {
+        return typeof args.packageName === "string" && /^[A-Za-z0-9_.]{3,180}$/.test(args.packageName)
+            ? null : "Android 应用包名无效。";
+    }
+    return "不支持的手机操作。";
+}
+
+function describePhoneAction(request: PhoneActionRequest): string {
+    const args = request.args;
+    switch (request.actionName) {
+        case "添加手机闹钟":
+            return `添加闹钟“${String(args.label)}”，${String(args.hour).padStart(2, "0")}:${String(args.minute).padStart(2, "0")}，重复星期：${Array.isArray(args.repeatDays) && args.repeatDays.length ? args.repeatDays.join(",") : "仅一次"}`;
+        case "修改手机闹钟":
+            return `修改闹钟 ${String(args.id)} 为“${String(args.label)}” ${String(args.hour).padStart(2, "0")}:${String(args.minute).padStart(2, "0")}`;
+        case "删除手机闹钟":
+            return `删除本机闹钟 ${String(args.id)}`;
+        case "添加系统日历日程":
+            return `添加日程“${String(args.title)}”，时间 ${new Date(Number(args.startMs)).toLocaleString()} 至 ${new Date(Number(args.endMs)).toLocaleString()}`;
+        case "修改系统日历日程":
+            return `修改系统日历事件 #${String(args.eventId)} 为“${String(args.title)}”`;
+        case "删除系统日历日程":
+            return `删除系统日历事件 #${String(args.eventId)}`;
+
+        case "点击手机控件":
+            return `点击“${String(args.target || "指定位置")}”（坐标 ${args.x}, ${args.y}）`;
+        case "滑动手机屏幕":
+            return `滑动屏幕（${String(args.description || "未说明目的")}）`;
+        case "在手机上输入文字":
+            return `输入：${String(args.text || "").slice(0, 180)}${String(args.text || "").length > 180 ? "…" : ""}`;
+        case "执行手机系统操作":
+            return ({ back: "返回", home: "回到桌面", recents: "打开多任务", notifications: "打开通知栏", quick_settings: "打开快捷设置" } as Record<string, string>)[String(args.action)] || "系统操作";
+        case "启动手机应用":
+            return `启动应用：${String(args.appName || args.packageName)}`;
+        default:
+            return request.actionName;
+    }
+}
+
+export function approvePhoneActionRequest(request: PhoneActionRequest): ToolResult {
+    const capability = getInternalCapability(PHONE_CONTROL_CAPABILITY_ID);
+    if (!capability?.enabled || capability.mode === "off") {
+        return { name: request.actionName, success: false, error: "手机控制能力已关闭，操作未执行。" };
+    }
+    if (!isFloatAndroidShell()) {
+        return { name: request.actionName, success: false, error: "Float Android Shell 不可用，操作未执行。" };
+    }
+    const alarmAction = request.actionName === "添加手机闹钟"
+        || request.actionName === "修改手机闹钟"
+        || request.actionName === "删除手机闹钟";
+    const calendarAction = request.actionName === "添加系统日历日程"
+        || request.actionName === "修改系统日历日程"
+        || request.actionName === "删除系统日历日程";
+    if (!calendarAction && !alarmAction && !isPhoneControlEnabled()) {
+        return { name: request.actionName, success: false, error: "Float Android Shell 或无障碍服务不可用，操作未执行。" };
+    }
+    const validation = validatePhoneActionArgs(request.actionName, request.args);
+    if (validation) return { name: request.actionName, success: false, error: validation };
+    const args = request.args;
+
+    if (calendarAction) {
+        const args = request.args;
+        let result: Record<string, unknown>;
+        if (request.actionName === "添加系统日历日程") {
+            result = addPhoneSchedule(
+                String(args.title), String(args.description || ""),
+                Number(args.startMs), Number(args.endMs), String(args.location || ""),
+            );
+        } else if (request.actionName === "修改系统日历日程") {
+            result = changePhoneSchedule(
+                Number(args.eventId), String(args.title), String(args.description || ""),
+                Number(args.startMs), Number(args.endMs), String(args.location || ""),
+            );
+        } else {
+            result = deletePhoneSchedule(Number(args.eventId));
+        }
+        const ok = result.ok === true;
+        return {
+            name: request.actionName,
+            success: ok,
+            ...(ok ? { data: JSON.stringify(result), userNotice: "系统日历已更新" } : { error: String(result.error || "系统日历操作失败") }),
+        };
+    }
+    if (alarmAction) {
+        const days = Array.isArray(args.repeatDays) ? args.repeatDays.map(Number) : [];
+        let result: Record<string, unknown>;
+        if (request.actionName === "添加手机闹钟") {
+            result = addPhoneAlarm(String(args.label), Number(args.hour), Number(args.minute), days);
+        } else if (request.actionName === "修改手机闹钟") {
+            result = changePhoneAlarm(
+                String(args.id), String(args.label), Number(args.hour), Number(args.minute),
+                days, args.enabled !== false,
+            );
+        } else {
+            result = deletePhoneAlarm(String(args.id));
+        }
+        const ok = result.ok === true;
+        return {
+            name: request.actionName,
+            success: ok,
+            ...(ok ? { data: JSON.stringify(result), userNotice: "本机闹钟已更新" } : {
+                error: String(result.message || result.error || "本机闹钟操作失败"),
+                userNotice: result.error === "exact_alarm_permission_required" ? "需要允许 Float 设置精确闹钟" : undefined,
+            }),
+        };
+    }
+    const currentScreen = readPhoneScreen();
+    if (!currentScreen.available) {
+        return { name: request.actionName, success: false, error: "无法重新确认当前屏幕，操作已取消。" };
+    }
+    const expectedPackage = typeof args.expectedPackageName === "string" ? args.expectedPackageName : "";
+    if (!expectedPackage || currentScreen.packageName !== expectedPackage) {
+        return { name: request.actionName, success: false, error: "当前前台应用已变化。为避免操作错应用，请重新读取屏幕后再发起请求。" };
+    }
+    let success = false;
+    switch (request.actionName) {
+        case "点击手机控件": {
+            const x = Number(args.x), y = Number(args.y);
+            const hit = currentScreen.nodes.find(node => {
+                const [left, top, right, bottom] = node.bounds;
+                return node.clickable && x >= left && x <= right && y >= top && y <= bottom;
+            });
+            if (!hit) return { name: request.actionName, success: false, error: "目标位置当前不属于可点击控件，操作已取消。" };
+            const target = String(args.target || "").trim();
+            if (target && ![hit.text, hit.description].some(value => value.toLocaleLowerCase().includes(target.toLocaleLowerCase()))) {
+                return { name: request.actionName, success: false, error: "目标控件文字与当前屏幕不一致，操作已取消。" };
+            }
+            success = tapPhoneScreen(x, y);
+            break;
+        }
+        case "滑动手机屏幕": {
+            const [x1, y1, x2, y2] = [Number(args.x1), Number(args.y1), Number(args.x2), Number(args.y2)];
+            const scrollRegion = currentScreen.nodes.find(node => {
+                const [left, top, right, bottom] = node.bounds;
+                return node.scrollable && x1 >= left && x1 <= right && y1 >= top && y1 <= bottom
+                    && x2 >= left && x2 <= right && y2 >= top && y2 <= bottom;
+            });
+            if (!scrollRegion) return { name: request.actionName, success: false, error: "滑动起点和终点不在同一个可滚动区域内，操作已取消。" };
+            success = swipePhoneScreen(x1, y1, x2, y2, Number(args.durationMs) || 300);
+            break;
+        }
+        case "在手机上输入文字":
+            if (!currentScreen.nodes.some(node => node.editable)) {
+                return { name: request.actionName, success: false, error: "当前页面没有可输入的编辑控件，操作已取消。" };
+            }
+            success = typeIntoPhone(String(args.text));
+            break;
+        case "执行手机系统操作":
+            success = performPhoneAction(String(args.action) as PhoneGlobalAction);
+            break;
+        case "启动手机应用":
+            success = openPhoneApp(String(args.packageName));
+            break;
+    }
+    return {
+        name: request.actionName,
+        success,
+        ...(success ? { data: "Android 已接受该操作请求。", userNotice: "已执行手机操作" } : { error: "Android 未能执行该操作，请确认系统权限和目标页面状态。" }),
+    };
 }
 
 async function executeLocalDataTool(call: ToolCall): Promise<ToolResult> {
@@ -2280,48 +2843,81 @@ async function executeSendFileTool(call: ToolCall): Promise<ToolResult> {
 
     const args = call.args || {};
     const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
+    const inlineContent = typeof args.content === "string" ? args.content : null;
+    const inlineBase64 = typeof args.base64 === "string" ? args.base64.trim() : "";
     const fileType = typeof args.type === "string" ? args.type : "";
     const title = typeof args.title === "string" ? args.title.trim() : "";
-
-    if (!rawUrl) {
-        return { name: call.name, success: false, error: "缺少文件 URL", continueConversation: false };
-    }
+    const filename = typeof args.filename === "string" ? args.filename.trim() : "";
+    const mimeType = typeof args.mimeType === "string" ? args.mimeType.trim() : "application/octet-stream";
 
     const validTypes = ["audio", "image", "video", "file"] as const;
     const resolvedType = validTypes.includes(fileType as typeof validTypes[number])
         ? (fileType as typeof validTypes[number])
-        : inferMediaAttachmentType(rawUrl, title);
+        : inferMediaAttachmentType(rawUrl, filename || title);
 
     let finalUrl = rawUrl;
+    let finalTitle = filename || title;
 
-    if (/^https?:\/\//.test(rawUrl)) {
+    // Text files can be generated directly on-device. No temporary server or public URL is required.
+    if (inlineContent !== null) {
+        const bytes = new TextEncoder().encode(inlineContent);
+        if (bytes.byteLength > 2 * 1024 * 1024) {
+            return { name: call.name, success: false, error: "文本附件超过 2 MB，请拆分文件后发送。", continueConversation: false };
+        }
+        if (!finalTitle) finalTitle = "generated.txt";
+        const blob = new Blob([bytes], { type: mimeType || "text/plain;charset=utf-8" });
+        finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
+    } else if (inlineBase64) {
+        const normalized = inlineBase64.replace(/^data:[^,]*;base64,/i, "").replace(/\s/g, "");
+        if (normalized.length > 11 * 1024 * 1024) {
+            return { name: call.name, success: false, error: "二进制附件超过 8 MB，请压缩或拆分后发送。", continueConversation: false };
+        }
         try {
-            const res = await proxyFetch(rawUrl, { method: "GET" });
-            if (res.status >= 200 && res.status < 300) {
-                let blob: Blob;
-                try {
-                    const parsed = JSON.parse(res.text);
-                    if (parsed._binary && parsed.data) {
-                        const raw = Uint8Array.from(atob(parsed.data), c => c.charCodeAt(0));
-                        blob = new Blob([raw], { type: parsed.contentType || "application/octet-stream" });
-                    } else {
+            const binary = atob(normalized);
+            if (binary.length > 8 * 1024 * 1024) {
+                return { name: call.name, success: false, error: "二进制附件超过 8 MB，请压缩或拆分后发送。", continueConversation: false };
+            }
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            if (!finalTitle) finalTitle = "generated.bin";
+            const blob = new Blob([bytes], { type: mimeType });
+            finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
+        } catch {
+            return { name: call.name, success: false, error: "Base64 文件内容无效，未发送。", continueConversation: false };
+        }
+    } else if (rawUrl) {
+        if (/^https?:\/\//.test(rawUrl)) {
+            try {
+                const res = await proxyFetch(rawUrl, { method: "GET" });
+                if (res.status >= 200 && res.status < 300) {
+                    let blob: Blob;
+                    try {
+                        const parsed = JSON.parse(res.text);
+                        if (parsed._binary && parsed.data) {
+                            const raw = Uint8Array.from(atob(parsed.data), c => c.charCodeAt(0));
+                            blob = new Blob([raw], { type: parsed.contentType || "application/octet-stream" });
+                        } else {
+                            blob = new Blob([res.text], { type: "application/octet-stream" });
+                        }
+                    } catch {
                         blob = new Blob([res.text], { type: "application/octet-stream" });
                     }
-                } catch {
-                    blob = new Blob([res.text], { type: "application/octet-stream" });
+                    finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
                 }
-                finalUrl = await storeMediaBlob(blob, blob.type, resolvedType);
-            }
-        } catch { /* proxy failed — fall back to raw URL */ }
+            } catch { /* proxy failed — fall back to raw URL */ }
+        }
+        if (!finalTitle) finalTitle = title || rawUrl.split(/[?#]/)[0].split("/").pop() || "download";
+    } else {
+        return { name: call.name, success: false, error: "请提供 url、content 或 base64 文件内容。", continueConversation: false };
     }
 
     return {
         name: call.name,
         success: true,
-        data: `文件已发送：${title || rawUrl}`,
+        data: `文件已发送：${finalTitle || "附件"}`,
         continueConversation: true,
         persistToHistory: false,
-        mediaAttachments: [{ type: resolvedType, url: finalUrl, title: title || undefined }],
+        mediaAttachments: [{ type: resolvedType, url: finalUrl, title: finalTitle || undefined }],
     };
 }
 

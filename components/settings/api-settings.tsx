@@ -10,6 +10,8 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { Toggle, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 import { determineBaseUrl, simpleLLMCall } from "@/lib/api-helpers";
+import { getOpenCodeProxyUrl } from "@/lib/llm-http";
+import { nativeOpenCodeFetch } from "@/lib/native-opencode-http";
 
 const DEFAULT_CONFIGS: ApiConfig[] = [
     {
@@ -128,13 +130,19 @@ export function ApiSettings() {
                 .replace(/\/$/, "")
                 .replace(/\/(chat\/completions|completions|embeddings|messages)$/i, "");
             const modelsUrl = /\/models$/i.test(modelsBase) ? modelsBase : `${modelsBase}/models`;
-            const url = isGoogleNative
-                ? `${modelsUrl}?key=${encodeURIComponent(config.apiKey)}`
-                : modelsUrl;
+            const isOpenCodeGo = config.provider === "OpenCode Go";
+            const url = isOpenCodeGo
+                ? getOpenCodeProxyUrl()
+                : isGoogleNative
+                    ? `${modelsUrl}?key=${encodeURIComponent(config.apiKey)}`
+                    : modelsUrl;
             const headers: Record<string, string> = { "Content-Type": "application/json" };
             if (!isGoogleNative) headers["Authorization"] = `Bearer ${config.apiKey}`;
 
-            const response = await fetch(url, { method: "GET", headers });
+            const nativeResponse = isOpenCodeGo
+                ? nativeOpenCodeFetch("https://opencode.ai/inference/go/v1/models", { method: "GET", headers })
+                : null;
+            const response = await (nativeResponse ?? fetch(url, { method: "GET", headers }));
 
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
@@ -322,6 +330,7 @@ export function ApiSettings() {
                                                 <option value="Zhipu">Zhipu (GLM)</option>
                                                 <option value="SiliconFlow">SiliconFlow</option>
                                                 <option value="TogetherAI">Together AI</option>
+                                                <option value="OpenCode Go">OpenCode Go 订阅</option>
                                                 <option value="Custom">自定义 (Custom)</option>
                                             </select>
                                         </div>
@@ -335,6 +344,11 @@ export function ApiSettings() {
                                                         中转站填 https://xxx/v1beta 走原生协议
                                                     </span>
                                                 )}
+                                                {config.provider === "OpenCode Go" && (
+                                                    <span style={{ color: "#888", marginLeft: 6, fontSize: "0.85em" }}>
+                                                        默认使用 OpenCode Go 官方 OpenAI 兼容端点
+                                                    </span>
+                                                )}
                                             </label>
                                             <Input
                                                 type="url"
@@ -345,7 +359,9 @@ export function ApiSettings() {
                                                         ? "https://api.example.com/v1"
                                                         : config.provider === "Google"
                                                             ? "https://your-proxy.example.com/v1beta"
-                                                            : "默认用官方端点，留空即可"
+                                                            : config.provider === "OpenCode Go"
+                                                                ? "https://opencode.ai/inference/go/openai/v1"
+                                                                : "默认用官方端点，留空即可"
                                                 }
                                             />
                                         </div>
@@ -358,6 +374,9 @@ export function ApiSettings() {
                                                 onChange={(e) => updateConfig(config.id, { apiKey: e.target.value })}
                                                 placeholder="sk-..."
                                             />
+                                            {config.provider === "OpenCode Go" && (
+                                                <span className="menu-desc ml-1">Float 会自动附加每个聊天稳定的 x-opencode-session，并通过服务端发送客户端 User-Agent，无需手动填写请求头。</span>
+                                            )}
                                         </div>
 
                                         <div className="flex flex-col gap-1">

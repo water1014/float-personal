@@ -28,6 +28,7 @@ import remarkGfm from "remark-gfm";
 import { createPortal } from "react-dom";
 
 import { loadCharacters } from "@/lib/character-storage";
+import { addImageGalleryItem, listImageGalleryItems } from "@/lib/image-gallery-storage";
 import { Character } from "@/lib/character-types";
 import { loadCustomAppChatPlusActions, type RegisteredCustomAppChatPlusAction } from "@/lib/custom-app-chat-directives";
 import { CUSTOM_APPS_UPDATED_EVENT, getInstalledCustomApp } from "@/lib/custom-app-storage";
@@ -58,8 +59,8 @@ import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { setChatActive } from "@/lib/music-action-queue";
 import { getMusicControlBridge } from "@/lib/music-control-bridge";
 import { findPlayableMatch, getNeteaseLyrics, getNeteaseSongDetail } from "@/lib/music-service";
-import { approveMemoryWriteRequest } from "@/lib/tool-executor";
-import type { MemoryWriteRequest, ToolResult } from "@/lib/tool-executor";
+import { approveMemoryWriteRequest, approvePhoneActionRequest } from "@/lib/tool-executor";
+import type { MemoryWriteRequest, PhoneActionRequest, ToolResult } from "@/lib/tool-executor";
 import { formatChatUiTime } from "@/lib/chat-time";
 import { parseActionTags } from "@/lib/action-parser";
 import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
@@ -88,6 +89,8 @@ import { extractTextToolDirectiveText } from "@/lib/text-tool-protocol";
 import { emitChatPluginEvent, getChatPluginHookBus, runChatPluginTransform } from "@/lib/chat-plugin-hooks";
 import { CHAT_PLUGIN_TOAST_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin-runtime";
 import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
+import { storeMediaBlob } from "@/lib/media-cache-storage";
+import { extractChatFileText, buildChatFilePrompt } from "@/lib/chat-file-utils";
 
 // ── Call system message detection ──────────────────────────
 // Call messages are stored with user/assistant role for correct prompt alternation,
@@ -560,6 +563,64 @@ function MemoryWriteRequestCard({
     );
 }
 
+function PhoneActionRequestCard({
+    msg,
+    onApprove,
+    onIgnore,
+}: {
+    msg: ChatMessage;
+    onApprove: (msg: ChatMessage) => void | Promise<void>;
+    onIgnore: (msg: ChatMessage) => void;
+}) {
+    const status = msg.mediaData?.phoneActionStatus || "pending";
+    const actionName = msg.mediaData?.phoneActionName || "手机操作";
+    let args: Record<string, unknown> = {};
+    try {
+        const parsed = JSON.parse(msg.mediaData?.phoneActionArgs || "{}");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed;
+    } catch {}
+    const labels: Record<string, string> = {
+        "点击手机控件": "点击屏幕控件",
+        "滑动手机屏幕": "滑动屏幕",
+        "在手机上输入文字": "输入文字",
+        "执行手机系统操作": "系统操作",
+        "启动手机应用": "启动应用",
+    };
+    const statusText = status === "approved" ? "已批准并执行" : status === "ignored" ? "已取消" : status === "failed" ? "执行失败" : "等待你确认";
+    return (
+        <div className="w-[290px] max-w-full rounded-2xl border border-[var(--c-border)] bg-[var(--c-card)]/95 backdrop-blur px-4 py-3 flex flex-col gap-3 ui-bubble-shadow">
+            <div className="flex items-center justify-between gap-3">
+                <span className="menu-label">手机操作请求</span>
+                <span className="menu-desc !mt-0 shrink-0">{statusText}</span>
+            </div>
+            <div className="rounded-xl bg-[var(--c-input)]/70 px-3 py-2">
+                <p className="text-sm font-medium">{labels[actionName] || actionName}</p>
+                {args.expectedPackageName ? <p className="mt-1 text-[11px] opacity-55 break-all">当前目标应用：{String(args.expectedPackageName)}</p> : null}
+                {actionName === "点击手机控件" ? (
+                    <p className="mt-1 text-sm whitespace-pre-wrap">{String(args.target || "指定位置")} · 坐标 {String(args.x)}, {String(args.y)}</p>
+                ) : actionName === "滑动手机屏幕" ? (
+                    <p className="mt-1 text-sm">{String(args.description || "屏幕滑动")} · {String(args.x1)}, {String(args.y1)} → {String(args.x2)}, {String(args.y2)}</p>
+                ) : actionName === "在手机上输入文字" ? (
+                    <p className="mt-1 text-sm whitespace-pre-wrap break-words">{String(args.text || "")}</p>
+                ) : actionName === "执行手机系统操作" ? (
+                    <p className="mt-1 text-sm">{String(args.action || "")}</p>
+                ) : (
+                    <p className="mt-1 text-sm break-all">{String(args.appName || args.packageName || "")}</p>
+                )}
+            </div>
+            {status === "pending" ? (
+                <>
+                    <p className="text-xs leading-5 opacity-65">只有点击确认后，Float 才会向 Android 发送这项操作。请先核对目标和输入内容。</p>
+                    <div className="flex gap-2">
+                        <button onClick={() => void onApprove(msg)} className="ui-btn ui-btn-primary flex-1">确认执行</button>
+                        <button onClick={() => onIgnore(msg)} className="ui-btn ui-btn-outline flex-1">取消</button>
+                    </div>
+                </>
+            ) : null}
+        </div>
+    );
+}
+
 function SystemInstructionCard({ content }: { content: string }) {
     return (
         <>
@@ -625,8 +686,11 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onStartVideoCall: () => void;
     onStartVoiceCall: () => void;
     onSendText: (text: string, options?: { autoReply?: boolean }) => boolean;
+    onSendFile: (file: File) => void;
     onStopGeneration: () => void;
     onTriggerAIResponse: () => void;
+    onRegenerate: () => void;
+    canRegenerate: boolean;
 	onSendSticker: (name: string, url?: string) => void;
 }>(function ChatTextInputBar({
     characterName,
@@ -656,12 +720,16 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     onStartVideoCall,
     onStartVoiceCall,
     onSendText,
+    onSendFile,
     onStopGeneration,
     onTriggerAIResponse,
+    onRegenerate,
+    canRegenerate,
     onSendSticker,
 }, ref) {
     const [inputText, setInputText] = useState("");
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
     // 表情包搜索联想：ESC/失焦置 true 隐藏，输入变化重新开启
     const [suggestClosed, setSuggestClosed] = useState(false);
     // 围观群/被禁言：输入与富媒体入口全部锁定，只留线下切换和生成按钮
@@ -718,6 +786,9 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     );
     const suggestEnabled = !inputLocked && !panelOpen && !suggestClosed && inputText.trim().length > 0;
     const plusMenuItems = [
+        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v20h16V8z" /><path d="M14 2v6h6" /><path d="M8 13h8M8 17h8" /></svg>, label: "发送文件", onClick: () => fileInputRef.current?.click() },
+        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><path d="M9 9h.01M15 9h.01" /></svg>, label: "表情", onClick: onToggleEmojiPanel },
+        { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 12.5V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9" /><path d="M15 3h6v6" /><path d="m21 3-9 9" /><path d="M8 16c1.2-1.3 2.4-1.3 3.6 0" /></svg>, label: "贴纸", onClick: onToggleStickerPanel },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>, label: "照片墙", onClick: () => onOpenRichModal("photo") },
         { icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--c-text)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="7" y1="8" x2="17" y2="8" /><line x1="7" y1="12" x2="14" y2="12" /><line x1="7" y1="16" x2="11" y2="16" /></svg>, label: "文字图片", onClick: () => onOpenRichModal("text_photo") },
         { icon: <AlertCircle size={22} strokeWidth={1.5} color="var(--c-text)" />, label: "系统指令", onClick: () => onOpenRichModal("system_instruction") },
@@ -739,7 +810,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     ];
 
     return (
-        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
+        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input" data-input-mode="chat">
             {theaterMode && (
                 <div className="chat-theater-mode-strip" role="status">
                     <span className="chat-theater-mode-icon" aria-hidden="true">
@@ -778,6 +849,17 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     onClose={() => setSuggestClosed(true)}
                 />
             )}
+            <input
+                ref={fileInputRef}
+                type="file"
+                hidden
+                accept="*/*"
+                onChange={event => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) onSendFile(file);
+                }}
+            />
             <textarea
                 ref={textareaRef}
                 rows={1}
@@ -834,14 +916,14 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 <button onClick={onToggleStickerPanel} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)]" style={inputLocked ? { opacity: 0.35 } : undefined}>
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z" /><polyline points="14 3 14 8 21 8" /><path d="M8 13h0" /><path d="M16 13h0" /><path d="M10 17c.5.3 1.2.5 2 .5s1.5-.2 2-.5" /></svg>
                 </button>
-                <button onClick={onTogglePlusMenu} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)]" style={inputLocked ? { opacity: 0.35 } : undefined}>
+                <button onClick={onTogglePlusMenu} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)] chat-input-plus-button" style={inputLocked ? { opacity: 0.35 } : undefined}>
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
                 </button>
                 <button
                     onClick={handleSubmit}
                     disabled={!isGenerating && (inputLocked || !inputText.trim())}
                     style={inputLocked && !isGenerating ? { opacity: 0.35 } : undefined}
-                    className="ui-bare-btn text-[var(--c-text)]"
+                    className="ui-bare-btn text-[var(--c-text)] chat-input-send-button"
                     aria-label={isGenerating ? "停止本轮生成" : "发送"}
                     title={isGenerating ? "停止本轮生成" : "发送"}
                 >
@@ -854,6 +936,24 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
                     )}
                 </button>
+                {!isGenerating && (
+                    <button
+                        type="button"
+                        className="ui-bare-btn text-[var(--c-text)] chat-input-regenerate-button"
+                        onClick={onRegenerate}
+                        disabled={!canRegenerate || inputLocked}
+                        aria-label="重新生成上一条回复"
+                        title="重新生成上一条回复"
+                        style={!canRegenerate || inputLocked ? { opacity: 0.35 } : undefined}
+                    >
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M20 7v5h-5" />
+                            <path d="M20 12a8 8 0 0 0-14.2-5L4 9" />
+                            <path d="M4 17v-5h5" />
+                            <path d="M4 12a8 8 0 0 0 14.2 5L20 15" />
+                        </svg>
+                    </button>
+                )}
                 {!isGenerating && (
                     <button
                         className="ui-bare-btn text-[var(--c-text)]"
@@ -997,7 +1097,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
     };
 
     return (
-        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
+        <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input" data-input-mode="offline">
             <textarea
                 ref={textareaRef}
                 rows={1}
@@ -3092,6 +3192,16 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 memoryRequestStatus: "pending",
             });
         }
+        for (const phonePending of results.filter(result => result.pendingApproval && result.pendingPhoneAction)) {
+            throwIfGenerationStopped(guard);
+            const request = phonePending.pendingPhoneAction;
+            if (!request) continue;
+            appendTransientMessage("system", `请求确认手机操作：${request.actionName}`, "phone_action_request", {
+                phoneActionName: request.actionName,
+                phoneActionArgs: JSON.stringify(request.args),
+                phoneActionStatus: "pending",
+            });
+        }
         for (const result of results) {
             for (const att of result.mediaAttachments || []) {
                 throwIfGenerationStopped(guard);
@@ -3150,6 +3260,40 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             },
         }));
         persistToolNotice("已忽略本次记忆写入");
+    };
+
+    const handleApprovePhoneAction = async (msg: ChatMessage) => {
+        if (msg.mediaType !== "phone_action_request" || !msg.mediaData?.phoneActionName) return;
+        persistHiddenToolResult("确认执行手机操作");
+        let args: Record<string, unknown> = {};
+        try {
+            const parsed = JSON.parse(msg.mediaData.phoneActionArgs || "{}");
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed;
+        } catch {
+            persistToolNotice("手机操作参数无效，未执行");
+            updateTransientMessage(msg.id, current => ({ ...current, mediaData: { ...current.mediaData, phoneActionStatus: "failed" } }));
+            return;
+        }
+        const result = approvePhoneActionRequest({
+            capabilityId: "phone_control",
+            actionName: msg.mediaData.phoneActionName,
+            args,
+        } as PhoneActionRequest);
+        updateTransientMessage(msg.id, current => ({
+            ...current,
+            mediaData: { ...current.mediaData, phoneActionStatus: result.success ? "approved" : "failed" },
+        }));
+        persistToolNotice(result.userNotice || (result.success ? "手机操作已执行" : (result.error || "手机操作失败")));
+    };
+
+    const handleIgnorePhoneAction = (msg: ChatMessage) => {
+        if (msg.mediaType !== "phone_action_request") return;
+        persistHiddenToolResult("取消手机操作");
+        updateTransientMessage(msg.id, current => ({
+            ...current,
+            mediaData: { ...current.mediaData, phoneActionStatus: "ignored" },
+        }));
+        persistToolNotice("已取消手机操作，未执行");
     };
 
     // Helper: transform stored system message to UI display text
@@ -3413,6 +3557,86 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         updateMessageMediaData(msg.id, updatedData);
         return { ...msg, mediaData: updatedData };
     };
+
+    const handleSendChatFile = async (file: File) => {
+        if (!ensureGroupSpeakPermission()) return;
+        if (isGenerating) {
+            showChatToast("请先等待对方回复");
+            return;
+        }
+        if (file.size > 25 * 1024 * 1024) {
+            showChatToast("单个文件不能超过 25 MB");
+            return;
+        }
+        try {
+            const extracted = await extractChatFileText(file);
+            const category = file.type.startsWith("image/") ? "image"
+                : file.type.startsWith("audio/") ? "audio"
+                : file.type.startsWith("video/") ? "video" : "file";
+            const ref = await storeMediaBlob(file, file.type || "application/octet-stream", category);
+            const promptContent = buildChatFilePrompt(file.name, file.size, extracted);
+            const sent = sendRichMessage("media_file", {
+                fileType: category,
+                fileName: file.name,
+                label: file.type || "文件",
+            }, promptContent, ref);
+            if (!sent) {
+                const { deleteMediaRef } = await import("@/lib/media-cache-storage");
+                await deleteMediaRef(ref);
+            }
+        } catch (error) {
+            showChatToast(error instanceof Error ? error.message : "文件读取失败");
+        }
+    };
+
+    // 聊天图片自动归档：用户发出的照片与角色发来的照片分开保存索引。
+    useEffect(() => {
+        let cancelled = false;
+        const archiveMessages = async () => {
+            const archivedIds = new Set(listImageGalleryItems().map(item => item.messageId).filter(Boolean));
+            const characters = loadCharacters();
+            for (const message of messages) {
+                if (cancelled) return;
+                if ((message.mediaType !== "media_file" && message.mediaType !== "image") || !message.mediaUrl) continue;
+                if (message.mediaType === "media_file" &&
+                    message.mediaData?.fileType !== "image" &&
+                    !String(message.mediaData?.fileType || "").startsWith("image/")) continue;
+                if (archivedIds.has(message.id)) continue;
+                const source = message.mediaData?.imageGenerationPrompt
+                    ? "generated"
+                    : message.role === "user" ? "user-sent" : "character-sent";
+                const senderId = message.senderCharacterId || (message.role === "assistant" ? session.contactId : undefined);
+                const sender = senderId ? characters.find(item => item.id === senderId) : undefined;
+                let mediaRef = message.mediaData?.imageGenerationMediaRef || message.mediaUrl;
+                // 相机/相册选择器传来的 data URL 转存为 IndexedDB Blob，避免把整张照片塞进 KV 文本。
+                if (mediaRef.startsWith("data:image/")) {
+                    try {
+                        const response = await fetch(mediaRef);
+                        const blob = await response.blob();
+                        mediaRef = await storeMediaBlob(blob, blob.type || "image/jpeg", "image");
+                    } catch {
+                        continue;
+                    }
+                }
+                if (cancelled) return;
+                addImageGalleryItem({
+                    mediaRef,
+                    messageId: message.id,
+                    source,
+                    characterId: sender?.id,
+                    characterName: sender?.name || message.senderName || undefined,
+                    sessionId: session.id,
+                    fileName: message.mediaData?.fileName,
+                    prompt: message.mediaData?.imageGenerationPrompt,
+                    caption: source === "character-sent" ? (String(message.mediaData?.label || message.content || "").trim() && !/^\[(图片|文件)\]$/.test(String(message.mediaData?.label || message.content || "").trim()) ? String(message.mediaData?.label || message.content || "").trim() : undefined) : undefined,
+                    createdAt: message.createdAt ? new Date(message.createdAt).getTime() : undefined,
+                });
+                archivedIds.add(message.id);
+            }
+        };
+        void archiveMessages();
+        return () => { cancelled = true; };
+    }, [messages, session.id, session.contactId]);
 
     const sendRichMessage = (mediaType: ChatMessage["mediaType"], mediaData: ChatMessage["mediaData"], content: string = "", mediaUrl?: string): boolean => {
         if (!ensureGroupSpeakPermission()) return false;
@@ -5371,6 +5595,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const editingMessage = editingMessageId ? messages.find(m => m.id === editingMessageId) : null;
     const editingSystemInstruction = editingMessage ? isSystemInstructionMessage(editingMessage) : false;
 
+    // Use the last actual user/assistant turn in rendered chronological order.
+    // Raw messages may end with hidden system/tool records, which must not disable reroll.
+    const latestActionableChatMessage = [...dedupedMessages].reverse().find(msg =>
+        !isTransientMessage(msg) && (msg.role === "user" || msg.role === "assistant")
+    );
+    const latestAssistantMessage = latestActionableChatMessage?.role === "assistant"
+        ? latestActionableChatMessage
+        : null;
+
     // 群聊通话没有缩小悬浮窗，维持原有的整屏早退渲染
     if (showVoiceCall && session.isGroup && groupCharacters.length > 0) {
         return (
@@ -5885,6 +6118,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     >
                                         {isSystemInstruction ? (
                                             <SystemInstructionCard content={msg.content} />
+                                        ) : msg.mediaType === "phone_action_request" ? (
+                                            <PhoneActionRequestCard msg={msg} onApprove={handleApprovePhoneAction} onIgnore={handleIgnorePhoneAction} />
                                         ) : msg.mediaType === "memory_write_request" ? (
                                             <MemoryWriteRequestCard
                                                 msg={msg}
@@ -6252,8 +6487,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 onStartVideoCall={() => { cancelFollowUp(session.id); setShowPlusMenu(false); setCallInitiator("user"); setShowVideoCall(true); }}
                 onStartVoiceCall={() => { cancelFollowUp(session.id); setShowPlusMenu(false); setCallInitiator("user"); setShowVoiceCall(true); }}
                 onSendText={handleSendText}
+                onSendFile={handleSendChatFile}
                 onStopGeneration={clearStuckGeneration}
                 onTriggerAIResponse={triggerAIResponse}
+                canRegenerate={!!latestAssistantMessage}
+                onRegenerate={() => {
+                    if (latestAssistantMessage) void handleRetry(latestAssistantMessage.id);
+                }}
                 onSendSticker={(name, url) => { setShowStickerPanel(false); sendRichMessage("sticker", { label: name, stickerUrl: url }); }}
             />
             ))}

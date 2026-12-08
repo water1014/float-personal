@@ -1,9 +1,12 @@
 import type { ImageGenerationSettings, NovelAiPreset } from "./settings-types";
 import { loadImageGenerationSettings, DEFAULT_NOVELAI_PRESET } from "./settings-storage";
+import { loadCharacters } from "./character-storage";
+import { addImageGalleryItem } from "./image-gallery-storage";
 import JSZip from "jszip";
 import { getChatImageFromIndexedDB } from "./chat-asset-storage";
 import { storeMediaBlob } from "./media-cache-storage";
 import { throwIfAborted } from "./abort-utils";
+import { translateNovelAiPrompt } from "./novelai-prompt-translator";
 import {
   NOVELAI_COMMON_MODELS,
   getNovelAiResolution,
@@ -511,16 +514,18 @@ async function generateImageViaServer(params: {
 
 async function generateNovelAiDirect(params: {
   apiKey: string;
+  baseUrl: string;
   preset: NovelAiPreset;
   prompt: string;
   signal?: AbortSignal;
 }): Promise<ImageGenerationApiResponse> {
-  const { apiKey, preset, prompt, signal } = params;
+  const { apiKey, baseUrl, preset, prompt, signal } = params;
   throwIfAborted(signal);
 
   const { width, height } = getNovelAiResolution(preset.resolution);
 
-  const url = "https://image.novelai.net/ai/generate-image";
+  const origin = baseUrl.trim().replace(/\/+$/, "") || "https://image.novelai.net";
+  const url = `${origin}/ai/generate-image`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
@@ -599,11 +604,13 @@ async function generateNovelAiDirect(params: {
 
 async function generateNovelAiViaServer(params: {
   apiKey: string;
+  baseUrl: string;
+  protocol: "native" | "openai-compatible";
   preset: NovelAiPreset;
   prompt: string;
   signal?: AbortSignal;
 }): Promise<ImageGenerationApiResponse> {
-  const { apiKey, preset, prompt, signal } = params;
+  const { apiKey, baseUrl, protocol, preset, prompt, signal } = params;
   throwIfAborted(signal);
 
   const controller = new AbortController();
@@ -620,6 +627,8 @@ async function generateNovelAiViaServer(params: {
       body: JSON.stringify({
         provider: "novelai",
         apiKey,
+        baseUrl,
+        novelaiProtocol: protocol,
         model: normalizeNovelAiModel(preset.model),
         prompt,
         size: resolution.value,
@@ -690,14 +699,25 @@ async function generateNovelAiViaServer(params: {
   }
 }
 
-export async function fetchNovelAiModels(apiKey: string): Promise<string[]> {
+export async function fetchNovelAiModels(
+  apiKey: string,
+  baseUrl = "https://image.novelai.net",
+  protocol: "native" | "openai-compatible" = "native",
+): Promise<string[]> {
   const token = apiKey.trim();
-  if (!token) throw new Error("请先填写 NovelAI API Token。");
+  if (!token) throw new Error("请先填写 API Key / Token。");
+  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
+  // Third-party relays often disable browser CORS. Do not mistake that for an
+  // invalid token; use the built-in model names and let server-side test generation verify connectivity.
+  if (protocol === "openai-compatible" || (normalizedBaseUrl && normalizedBaseUrl !== "https://image.novelai.net")) {
+    return [...NOVELAI_COMMON_MODELS];
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
-    const res = await fetch("https://image.novelai.net/user/data", {
+    const origin = baseUrl.trim().replace(/\/+$/, "") || "https://image.novelai.net";
+    const res = await fetch(`${origin}/user/data`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
@@ -727,6 +747,8 @@ export async function fetchNovelAiModels(apiKey: string): Promise<string[]> {
 export async function generateImageFromConfiguredApi(params: {
   description: string;
   characterId?: string;
+  /** Gallery-generated prompts already contain the character and active positive preset. */
+  promptIsFinal?: boolean;
   useReferenceImage?: boolean;
   settings?: ImageGenerationSettings;
   signal?: AbortSignal;
@@ -747,14 +769,64 @@ export async function generateImageFromConfiguredApi(params: {
       : [DEFAULT_NOVELAI_PRESET];
     const activePreset = presets.find(p => p.id === settings.novelai?.activePresetId) || presets[0];
 
+    // 角色外貌不能无条件注入每一张图，否则用户只描述房间/物件时也会被强行生成人物正面照。
+    const selectedCharacter = params.characterId
+      ? loadCharacters().find(character => character.id === params.characterId)
+      : undefined;
+    const appearancePrompt = selectedCharacter?.appearancePrompt?.trim();
+    const promptIsFinal = params.promptIsFinal === true;
+    const explicitCharacterPattern = /(?:人物|角色|女孩|少女|女生|女人|男孩|少年|男生|男人|面部|脸部|肖像|正面照|自拍|半身|全身|侧脸|背影|她在|他在|她穿|他穿|她坐|他坐|她站|他站|她的|他的|1girl|1boy|girl|boy|woman|man|person|character|portrait|selfie|face|full body|upper body)/i;
+    const mentionsCharacter = Boolean(
+      selectedCharacter?.name && description.toLocaleLowerCase().includes(selectedCharacter.name.toLocaleLowerCase()),
+    );
+    const explicitlyExcludesPeople = /(?:无人|无人物|无角色|不要(?:出现)?(?:人|人物|角色)|不需要(?:人|人物|角色)|不出现(?:人|人物|角色)|没有(?:人|人物|角色)|no people|no person|without people)/i.test(description);
+    const requestsCharacter = !explicitlyExcludesPeople && (mentionsCharacter || explicitCharacterPattern.test(description));
     const positiveParts: string[] = [];
-    if (activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
+    // 场景描述放在最前面，优先保留用户指定的主体、环境、光线和构图。
     if (description) positiveParts.push(description);
-    const fullPrompt = positiveParts.join(", ");
+    // 仅当描述明确要求出现角色/人物，或点名该角色时，才追加固定外貌。
+    // 从历史图片打开「修改提示词」时，完整提示词可能已包含外貌字段，避免重复。
+    if (!promptIsFinal && appearancePrompt && requestsCharacter && !description.includes(appearancePrompt)) {
+      positiveParts.push(appearancePrompt);
+    }
+    if (!promptIsFinal && activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
+    const rawPrompt = positiveParts.join(", ");
+    // NovelAI prompt encoding works best with English tags. Translate Chinese
+    // descriptions before sending, preserving scene-first composition.
+    const fullPrompt = await translateNovelAiPrompt(rawPrompt, {
+      characterId: params.characterId,
+      signal: params.signal,
+      promptKind: "positive",
+    });
+    const translatedNegativePrompt = await translateNovelAiPrompt(activePreset.negativePrompt || "", {
+      characterId: params.characterId,
+      signal: params.signal,
+      promptKind: "negative",
+    });
+    // Scene-only prompts should not drift into the model's common portrait bias.
+    // Keep scene-only protection on gallery regeneration too. A saved final
+    // prompt skips preset/appearance merging, but it must not disable the
+    // anti-portrait negative tags for rooms, landscapes, and object shots.
+    const antiPortraitTags = requestsCharacter
+      ? ""
+      : "portrait, headshot, selfie, front-facing portrait, centered face, face focus, person looking at viewer";
+    const generationPreset = {
+      ...activePreset,
+      negativePrompt: [translatedNegativePrompt, antiPortraitTags].filter(Boolean).join(", "),
+    };
 
-    const data = settings.requestMode === "direct"
-      ? await generateNovelAiDirect({ apiKey: naiApiKey, preset: activePreset, prompt: fullPrompt, signal: params.signal })
-      : await generateNovelAiViaServer({ apiKey: naiApiKey, preset: activePreset, prompt: fullPrompt, signal: params.signal });
+    // Final safety gate: never send CJK text to NovelAI, even if a future
+    // prompt source or preset bypasses the translator.
+    const containsCjk = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
+    if (containsCjk.test(fullPrompt) || containsCjk.test(generationPreset.negativePrompt)) {
+      throw new Error("NAI 提示词英文化校验未通过：正向或负向提示词仍含有中日韩文字，图片尚未发送给 NAI。请检查翻译 API 后重试。");
+    }
+
+    const naiBaseUrl = settings.novelai?.baseUrl?.trim() || "https://image.novelai.net";
+    const naiProtocol = settings.novelai?.protocol === "openai-compatible" ? "openai-compatible" : "native";
+    const data = settings.requestMode === "direct" && naiProtocol === "native"
+      ? await generateNovelAiDirect({ apiKey: naiApiKey, baseUrl: naiBaseUrl, preset: generationPreset, prompt: fullPrompt, signal: params.signal })
+      : await generateNovelAiViaServer({ apiKey: naiApiKey, baseUrl: naiBaseUrl, protocol: naiProtocol, preset: generationPreset, prompt: fullPrompt, signal: params.signal });
 
     throwIfAborted(params.signal);
     const mimeType = data.mimeType || "image/png";
@@ -762,12 +834,22 @@ export async function generateImageFromConfiguredApi(params: {
     throwIfAborted(params.signal);
     const mediaRef = await storeMediaBlob(blob, mimeType, "image");
     throwIfAborted(params.signal);
+    addImageGalleryItem({
+      mediaRef,
+      source: "generated",
+      characterId: selectedCharacter?.id,
+      characterName: selectedCharacter?.name,
+      // Keep the user's original-language prompt in Float's gallery.
+      // The translated English prompt is only for the NovelAI request.
+      prompt: rawPrompt,
+      fileName: generatedImageFilename(description, mimeType),
+    });
     return {
       mediaRef,
       dataUrl: `data:${mimeType};base64,${data.b64}`,
       blob,
       mimeType,
-      prompt: fullPrompt,
+      prompt: rawPrompt,
       usedReferenceImage: false,
       revisedPrompt: data.revisedPrompt,
     };
@@ -800,6 +882,14 @@ export async function generateImageFromConfiguredApi(params: {
   throwIfAborted(params.signal);
   const mediaRef = await storeMediaBlob(blob, mimeType, "image");
   throwIfAborted(params.signal);
+  addImageGalleryItem({
+    mediaRef,
+    source: "generated",
+    characterId: params.characterId,
+    characterName: params.characterId ? loadCharacters().find(character => character.id === params.characterId)?.name : undefined,
+    prompt,
+    fileName: generatedImageFilename(description, mimeType),
+  });
   return {
     mediaRef,
     dataUrl: `data:${mimeType};base64,${data.b64}`,

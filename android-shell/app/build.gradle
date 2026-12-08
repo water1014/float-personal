@@ -3,25 +3,67 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-// 签名：CI 里通过环境变量注入 keystore（见 android-shell/README.md）；
-// 没有配置时 release 构建产出未签名 APK，debug 构建始终可直接安装测试。
+// Local UI builds package the exported Float frontend in the APK.
+// Hosted builds retain the original remote-site behavior.
 def ksFile = System.getenv("SHELL_KEYSTORE_FILE")
-def siteUrl = (System.getenv("SHELL_SITE_URL") ?: "https://example.invalid").replaceAll('/+$', '')
+def localUi = providers.gradleProperty("floatLocalUi").getOrElse("false").toBoolean()
+def previewBuild = providers.gradleProperty("floatPreview").getOrElse("false").toBoolean()
+def configuredSiteUrl = (System.getenv("SHELL_SITE_URL") ?: "").trim()
+def configuredPushServerUrl = (System.getenv("SHELL_PUSH_SERVER_URL") ?: (configuredSiteUrl ?: "https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app")).trim()
+def siteUrl = ""
+def parsedPushServerUrl
+try {
+    parsedPushServerUrl = new URI(configuredPushServerUrl)
+} catch (Exception ignored) {
+    throw new GradleException("SHELL_PUSH_SERVER_URL 格式无效。")
+}
+if (parsedPushServerUrl.scheme != "https" || !parsedPushServerUrl.host || parsedPushServerUrl.userInfo) {
+    throw new GradleException("SHELL_PUSH_SERVER_URL 必须是有效的 HTTPS 地址。")
+}
+def pushServerUrl = configuredPushServerUrl.replaceAll('/+$', '')
+
+if (!localUi) {
+    if (!configuredSiteUrl) {
+        throw new GradleException("请先设置 SHELL_SITE_URL（可访问的 HTTPS Float 站点地址）。")
+    }
+    def parsedSiteUrl
+    try {
+        parsedSiteUrl = new URI(configuredSiteUrl)
+    } catch (Exception ignored) {
+        throw new GradleException("SHELL_SITE_URL 格式无效。")
+    }
+    if (parsedSiteUrl.scheme != "https" || !parsedSiteUrl.host || parsedSiteUrl.userInfo) {
+        throw new GradleException("SHELL_SITE_URL 必须是有效的 HTTPS 地址。")
+    }
+    siteUrl = configuredSiteUrl.replaceAll('/+$', '')
+}
 
 android {
     namespace 'app.floatphone.shell'
-    compileSdk 34
+    compileSdk 36
+
+    androidResources {
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
 
     defaultConfig {
-        applicationId "app.floatphone.shell"
+        applicationId "app.floatphone.shell${previewBuild ? ".preview" : ""}"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0.0"
-        buildConfigField "String", "SITE_URL", "\"${siteUrl}\""
+        versionCode 2
+        versionName previewBuild ? "1.1.0-preview" : "1.1.0"
+        buildConfigField "String", "SITE_URL", groovy.json.JsonOutput.toJson(siteUrl)
+        buildConfigField "String", "PUSH_SERVER_URL", groovy.json.JsonOutput.toJson(pushServerUrl)
+        buildConfigField "boolean", "LOCAL_UI", localUi.toString()
     }
 
     buildFeatures { buildConfig true }
+
+    sourceSets {
+        main {
+            if (localUi) assets.srcDir("src/local/assets")
+        }
+    }
 
     if (ksFile) {
         signingConfigs {
@@ -40,6 +82,7 @@ android {
             if (ksFile) signingConfig signingConfigs.release
         }
     }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -51,5 +94,6 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.activity:activity-ktx:1.9.0'
+    implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 }

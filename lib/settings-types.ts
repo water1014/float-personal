@@ -220,8 +220,13 @@ export type NovelAiPreset = {
     smeaDyn?: boolean;
 };
 
+export type NovelAiProtocol = "native" | "openai-compatible";
+
 export type NovelAiSettings = {
     apiKey: string;
+    /** Third-party relay origin. Empty means the official NovelAI endpoint. */
+    baseUrl: string;
+    protocol: NovelAiProtocol;
     activePresetId: string;
     presets: NovelAiPreset[];
 };

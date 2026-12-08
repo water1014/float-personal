@@ -126,6 +126,7 @@ export function PhoneResourcesApp({ onClose, onNotice, initialPage }: { onClose:
                     <VnAssetPage onNotice={onNotice} />
                 )}
 
+
                 {currentPage === "memory" && (
                     <MemoryBankPage
                         view={memoryView}

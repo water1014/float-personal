@@ -115,6 +115,7 @@ export type ChatMessage = {
         | "tool_call"
         | "tool_result"
         | "memory_write_request"
+        | "phone_action_request"
         | "reading_discuss"
         | "system_instruction"
         | "group_admin_notice"
@@ -203,6 +204,9 @@ export type ChatMessage = {
         memoryReason?: string;    // 记忆写入原因
         memoryImportance?: number;// 记忆写入重要性
         memoryRequestStatus?: "pending" | "approved" | "ignored";
+        phoneActionName?: string;
+        phoneActionArgs?: string;
+        phoneActionStatus?: "pending" | "approved" | "ignored" | "failed";
         fileType?: "audio" | "image" | "video" | "file";
         fileName?: string;
         fileDuration?: number;

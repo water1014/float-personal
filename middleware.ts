@@ -9,6 +9,9 @@ const PUBLIC_ROUTE_PREFIXES = [
   "/verify",
   "/api/auth/",
   "/api/verify/",
+  // The Android APK runs the UI from WebViewAssetLoader and has no Float account cookie.
+  // The relay is constrained to OpenCode Go and validates the user-supplied API key.
+  "/api/llm-proxy/",
   // iPhone Shortcuts does not share the PWA's login cookies. These handlers
   // validate either the bridge token or a short-lived per-command ticket.
   "/shortcut-run/",

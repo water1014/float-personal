@@ -27,6 +27,7 @@ import { connectPersonalPushCloud, deployPersonalPushCloud, isPersonalPushCloudA
 import { ensurePersonalPushSubscription, getOfflinePushState, markAccountPushSubscribed } from "@/lib/push-client";
 import { getWeixinCloudDeployedAt, markWeixinCloudDeployed, savePushCloudScheduled, saveWeixinCloudScheduled } from "@/lib/cloud-deploy-status";
 import { Input, Select } from "@/components/ui/form";
+import { getFloatPushServerUrl } from "@/lib/android-device";
 
 const SUPABASE_TOKENS_URL = "https://supabase.com/dashboard/account/tokens";
 
@@ -96,7 +97,9 @@ function readableResponseDetail(raw: string): string {
 async function callSupabaseAdmin<T>(payload: Record<string, unknown>): Promise<T> {
     let res: Response;
     try {
-        res = await fetch("/api/supabase-admin", {
+        const serverBase = getFloatPushServerUrl();
+        const endpoint = serverBase ? `${serverBase}/api/supabase-admin` : "/api/supabase-admin";
+        res = await fetch(endpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
@@ -359,6 +362,7 @@ export function CloudServicesSetup({ onConfigChanged }: { onConfigChanged?: () =
         if (busy) return;
         setBusy("connect");
         const lines: string[] = [];
+        let pushMissing = false;
         try {
             // ① 云备份：测通即写入配置（保留自动备份等既有设置项）
             setProgress("连接云备份…");
@@ -391,9 +395,12 @@ export function CloudServicesSetup({ onConfigChanged }: { onConfigChanged?: () =
                     }
                     if (push.note) lines.push(`　注意：${push.note}`);
                 } else {
-                    lines.push(`离线推送：未检测到部署${push.error ? `（${push.error}）` : ""}，如需使用请走上方部署流程`);
+                    pushMissing = true;
+                    lines.push(`离线推送：尚未部署${push.error ? `（${push.error}）` : ""}`);
+                    lines.push("这次操作只完成了云备份连接和状态检查，并没有部署云函数。请返回个人云服务页，点「配置 / 部署」，勾选「离线推送」后开始部署。");
                 }
             } catch (err) {
+                pushMissing = true;
                 lines.push(`离线推送：探测失败（${err instanceof Error ? err.message : String(err)}）`);
             }
 
@@ -412,7 +419,7 @@ export function CloudServicesSetup({ onConfigChanged }: { onConfigChanged?: () =
             }
 
             setConnectOpen(false);
-            setResultDialog({ title: "连接完成", text: lines.join("\n") });
+            setResultDialog({ title: pushMissing ? "云备份已连接，推送尚未部署" : "连接完成", text: lines.join("\n") });
         } catch (err) {
             setConnectOpen(false);
             setResultDialog({
@@ -462,6 +469,17 @@ export function CloudServicesSetup({ onConfigChanged }: { onConfigChanged?: () =
 
     return (
         <div className="flex flex-col gap-4">
+            <div className="rounded-[16px] bg-black/[0.035] px-3.5 py-3">
+                <div className="menu-label">这是你自己的 Supabase 个人云</div>
+                <p className="menu-desc !mt-1 leading-relaxed">
+                    应用会在你授权的 Supabase 组织下创建独立项目，只部署你勾选的云备份、微信接入和离线推送。
+                    它与 Vercel 的站点级 Supabase 配置相互独立；单机模式无需为了个人云关闭。
+                </p>
+                <p className="menu-desc !mt-2 leading-relaxed">
+                    Access Token 只在本次部署流程中临时使用，不会保存。项目 service_role 密钥会保存在本机应用数据中，
+                    用于连接你自己的私有云，请像密码一样保管，不要在公共设备上配置或分享应用数据。
+                </p>
+            </div>
             {/* 中央主按钮：直达令牌页 */}
             <div className="flex flex-col items-center justify-center gap-2 pt-1">
                 <button

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from "react";
 import { findCustomStickerByName, resolveCustomStickerUrl } from "@/lib/custom-sticker-storage";
-import { isMediaStoreRef, loadMediaObjectUrl } from "@/lib/media-cache-storage";
+import { isMediaStoreRef, loadMediaObjectUrl, loadMediaBlob } from "@/lib/media-cache-storage";
 import { getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
 import { ChatMessage, createOrGetSession, updateMessageMediaStatus, updateMessageMediaData } from "@/lib/chat-storage";
 import { resolveContactCard } from "@/lib/contact-card";
@@ -1295,7 +1295,8 @@ function ImageBubble({
     const openPromptEditor = useCallback(() => {
         const latestHasRef = hasCharacterReferenceImage(characterId);
         setHasRef(latestHasRef);
-        setPromptDraft(d?.label?.trim() || "");
+        // 优先展示上次真正提交给生图服务的完整提示词，方便在原图基础上精修。
+        setPromptDraft(d?.imageGenerationPrompt?.trim() || d?.label?.trim() || "");
         setUseReferenceDraft(latestHasRef && d?.useReferenceImage === true);
         setRetryError("");
         setShowPromptEditor(true);
@@ -1927,6 +1928,9 @@ function MediaFileBubble({
     // 同 ImageBubble：弹窗内校验用 imageRetryError，生成失败走一次性弹窗
     const [imageRetryError, setImageRetryError] = useState("");
     const [imageFailureNotice, setImageFailureNotice] = useState("");
+    const [htmlPreviewContent, setHtmlPreviewContent] = useState<string | null>(null);
+    const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
+    const isHtmlDocument = /\.(html?|xhtml)$/i.test(title);
 
     useEffect(() => {
         if (!isMediaStoreRef(rawUrl)) {
@@ -1965,11 +1969,11 @@ function MediaFileBubble({
     const openImagePromptEditor = useCallback(() => {
         const latestHasRef = hasCharacterReferenceImage(characterId);
         setHasRef(latestHasRef);
-        setImagePromptDraft(msg.mediaData?.label?.trim() || "");
+        setImagePromptDraft(msg.mediaData?.imageGenerationPrompt?.trim() || msg.mediaData?.label?.trim() || "");
         setImageUseReferenceDraft(latestHasRef && msg.mediaData?.useReferenceImage === true);
         setImageRetryError("");
         setShowImagePromptEditor(true);
-    }, [characterId, msg.mediaData?.label, msg.mediaData?.useReferenceImage]);
+    }, [characterId, msg.mediaData?.imageGenerationPrompt, msg.mediaData?.label, msg.mediaData?.useReferenceImage]);
 
     const handleRegenerateImage = useCallback(() => {
         const nextDescription = imagePromptDraft.trim();
@@ -2010,6 +2014,28 @@ function MediaFileBubble({
         const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
         audio.currentTime = ratio * audio.duration;
     }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+        // Clear the previous document immediately. Otherwise switching between two
+        // HTML attachments can briefly (or permanently, if loading fails) show stale content.
+        setHtmlPreviewContent(null);
+        setHtmlPreviewOpen(false);
+        if (!isHtmlDocument || !isMediaStoreRef(rawUrl)) {
+            return () => { cancelled = true; };
+        }
+        loadMediaBlob(rawUrl).then(async result => {
+            if (!result) {
+                if (!cancelled) setHtmlPreviewContent(null);
+                return;
+            }
+            const source = await result.blob.text();
+            if (!cancelled) setHtmlPreviewContent(source.slice(0, 2 * 1024 * 1024));
+        }).catch(() => {
+            if (!cancelled) setHtmlPreviewContent(null);
+        });
+        return () => { cancelled = true; };
+    }, [rawUrl, isHtmlDocument]);
 
     const url = resolvedUrl;
 
@@ -2166,6 +2192,26 @@ function MediaFileBubble({
                 </svg>
                 <span className="chat-media-file-title">{title}</span>
             </div>
+            {isHtmlDocument && htmlPreviewContent !== null && (
+                <button
+                    type="button"
+                    className="ui-btn ui-btn-outline w-full mt-2"
+                    onClick={(event) => { event.stopPropagation(); setHtmlPreviewOpen(value => !value); }}
+                >
+                    {htmlPreviewOpen ? "收起 HTML 预览" : "在线预览 HTML"}
+                </button>
+            )}
+            {htmlPreviewOpen && htmlPreviewContent !== null && (
+                <div className="mt-2 overflow-hidden rounded-xl border border-[var(--c-border)] bg-white">
+                    <iframe
+                        title={title || "HTML 文件预览"}
+                        srcDoc={htmlPreviewContent}
+                        sandbox="allow-scripts"
+                        referrerPolicy="no-referrer"
+                        style={{ width: "100%", height: 420, border: 0, background: "#fff" }}
+                    />
+                </div>
+            )}
             {url && <MediaSaveButton url={url} filename={ensureExtension(title, "file")} />}
         </div>
     );

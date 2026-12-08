@@ -1,3 +1,4 @@
+import { getFloatPushServerUrl, isFloatAndroidShell } from "./android-device";
 import {
   isCloudBackupConfigured,
   loadCloudBackupConfig,
@@ -12,7 +13,7 @@ const PUSH_SUBSCRIPTION_GATE_KEY = "push_account_subscribed_v1";
 export const PERSONAL_PUSH_GATEWAY_SLUG = "ai-phone-push";
 export const PERSONAL_PUSH_GENERATE_SLUG = "push-generate";
 export const PERSONAL_PUSH_SW_SCOPE = "/personal-push/";
-export const PERSONAL_PUSH_SCHEMA_VERSION = 3;
+export const PERSONAL_PUSH_SCHEMA_VERSION = 4;
 
 registerKvMigration(PERSONAL_PUSH_STATE_KEY);
 
@@ -112,6 +113,44 @@ export async function personalPushFetch(
   });
 }
 
+/**
+ * 将个人云公开 Realtime 参数同步给 Android 原生服务。
+ * service_role 只用于这次受控设备注册请求，不保存到 Android，也不用于 WebSocket。
+ */
+export async function syncAndroidPersonalPushConfig(): Promise<void> {
+  if (typeof window === "undefined" || !isFloatAndroidShell()) return;
+  const bridge = window.AndroidShell;
+  if (!bridge?.configurePersonalPush) return;
+  if (!isPersonalPushCloudActive()) {
+    bridge.clearPersonalPushConfig?.();
+    return;
+  }
+
+  const { backup, state } = requirePersonalPushConfig();
+  if (state.schemaVersion < PERSONAL_PUSH_SCHEMA_VERSION) {
+    bridge.clearPersonalPushConfig?.();
+    return;
+  }
+  const response = await personalPushFetch("shell-config");
+  const data = await response.json().catch(() => ({})) as {
+    ok?: boolean;
+    supabaseUrl?: string;
+    anonKey?: string;
+    userId?: string;
+    error?: string;
+  };
+  if (!response.ok || !data.ok || !data.anonKey) {
+    throw new Error(data.error || `个人云推送配置获取失败（HTTP ${response.status}）`);
+  }
+  const accepted = bridge.configurePersonalPush(
+    data.supabaseUrl || state.url,
+    data.anonKey,
+    backup.key.trim(),
+    data.userId || "owner",
+  );
+  if (!accepted) throw new Error("Android 原生推送服务拒绝了个人云配置。");
+}
+
 /** 预约流量在个人云启用后直达用户 Supabase；未启用时保持原有站点通道。 */
 /** 在线开关个人云的每分钟任务扫描（网关函数直连数据库执行 cron 开关）。 */
 export async function setPersonalPushCloudScheduled(enabled: boolean): Promise<void> {
@@ -172,9 +211,10 @@ async function waitForPersonalPushHealth(
       && data?.ok === true
       && Number(data.schemaVersion) >= PERSONAL_PUSH_SCHEMA_VERSION
       && data.capabilities?.includes("screen-chat-continuous")
+      && data.capabilities?.includes("android-shell-realtime")
     ) return { ready: true };
     if (health?.ok && data?.ok === true) {
-      lastError = "个人云版本较旧，请重新部署后再启用屏幕速聊。";
+      lastError = "个人云版本较旧，请重新部署后再启用 Android 原生推送和屏幕速聊。";
       return { ready: false, error: lastError };
     }
     lastError = data?.error || (health ? `健康检查返回 HTTP ${health.status}` : "暂时无法连接个人云函数");
@@ -225,7 +265,10 @@ export async function connectPersonalPushCloud(): Promise<PersonalPushConnectOut
 
   const reported = Number(data.schemaVersion);
   const upToDate = reported >= PERSONAL_PUSH_SCHEMA_VERSION
-    && Boolean(data.capabilities?.includes("screen-chat-continuous"));
+    && Boolean(
+      data.capabilities?.includes("screen-chat-continuous")
+      && data.capabilities?.includes("android-shell-realtime"),
+    );
   savePersonalPushState({
     enabled: true,
     projectRef,
@@ -238,9 +281,10 @@ export async function connectPersonalPushCloud(): Promise<PersonalPushConnectOut
       ? reported
       : Math.min(Number.isSafeInteger(reported) ? reported : 2, PERSONAL_PUSH_SCHEMA_VERSION - 1),
   });
+  if (upToDate && isFloatAndroidShell()) await syncAndroidPersonalPushConfig();
   return {
     status: "connected",
-    note: upToDate ? undefined : "云函数版本较旧：基础离线推送可用，屏幕速聊等新能力需重新部署升级（云端数据不受影响）。",
+    note: upToDate ? undefined : "个人云函数版本较旧：请重新部署个人离线推送云，才能启用 Android 原生推送和屏幕速聊（云端数据不受影响）。",
   };
 }
 
@@ -272,7 +316,9 @@ export async function deployPersonalPushCloud(accessToken: string): Promise<Pers
 
   let response: Response;
   try {
-    response = await fetch("/api/push/deploy-personal", {
+    const serverBase = getFloatPushServerUrl();
+    const endpoint = serverBase ? `${serverBase}/api/push/deploy-personal` : "/api/push/deploy-personal";
+    response = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ projectRef, token, gatewayCode, generateCode, resultCode, bridgeCode, screenChatCode, schemaSql }),
@@ -310,5 +356,21 @@ export async function deployPersonalPushCloud(accessToken: string): Promise<Pers
     healthError: health.ready ? undefined : health.error,
   };
   savePersonalPushState(state);
+  if (health.ready) await syncAndroidPersonalPushConfig();
   return state;
+}
+
+
+// Keep the native receiver configured when the WebView returns from background.
+if (typeof window !== "undefined" && isFloatAndroidShell()) {
+  const syncNativeReceiver = () => {
+    if (isPersonalPushCloudActive()) {
+      void syncAndroidPersonalPushConfig().catch(error => {
+        console.warn("[FloatPush] Android native receiver sync failed:", error);
+      });
+    }
+  };
+  window.addEventListener("float:android-resume", syncNativeReceiver);
+  window.addEventListener("pageshow", syncNativeReceiver);
+  syncNativeReceiver();
 }

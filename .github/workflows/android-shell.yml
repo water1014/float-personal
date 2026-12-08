@@ -1,5 +1,7 @@
 name: Build Android Shell APK
 
+# Build both the remote shell and the fully packaged local-UI APK on the feature branch.
+
 on:
   workflow_dispatch:
     inputs:
@@ -7,9 +9,12 @@ on:
         description: "要加载的自部署站点地址（https://…）"
         required: false
         type: string
-  push:
+  pull_request:
     branches: [main]
-    paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
+    paths: ["android-shell/**", "app/**", "components/**", "lib/**", "styles/**", "public/**", "scripts/build-android-local-ui.mjs", "next.config.mjs", "package.json", "package-lock.json", ".github/workflows/android-shell.yml"]
+  push:
+    branches: [main, feature/novelai-proxy-adapters]
+    paths: ["android-shell/**", "app/**", "components/**", "lib/**", "styles/**", "public/**", "scripts/build-android-local-ui.mjs", "next.config.mjs", "package.json", "package-lock.json", ".github/workflows/android-shell.yml"]
 
 jobs:
   build:
@@ -20,7 +25,7 @@ jobs:
       SHELL_KEYSTORE_PASSWORD: ${{ secrets.SHELL_KEYSTORE_PASSWORD }}
       SHELL_KEY_ALIAS: ${{ secrets.SHELL_KEY_ALIAS }}
       SHELL_KEY_PASSWORD: ${{ secrets.SHELL_KEY_PASSWORD }}
-      SHELL_SITE_URL: ${{ inputs.site_url || vars.SHELL_SITE_URL }}
+      SHELL_SITE_URL: ${{ inputs.site_url || vars.SHELL_SITE_URL || ((github.ref_name == 'feature/novelai-proxy-adapters' || github.head_ref == 'feature/novelai-proxy-adapters') && 'https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app') || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -33,14 +38,50 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Decode keystore (optional)
-        if: ${{ env.SHELL_KEYSTORE_BASE64 != '' }}
+      - name: Decode and verify release keystore
+        id: signing
         run: |
-          echo "$SHELL_KEYSTORE_BASE64" | base64 -d > /tmp/shell.keystore
+          set +e
+          if [ -z "$SHELL_KEYSTORE_BASE64" ] || [ -z "$SHELL_KEYSTORE_PASSWORD" ] || [ -z "$SHELL_KEY_ALIAS" ] || [ -z "$SHELL_KEY_PASSWORD" ]; then
+            echo "::warning::Release signing secrets are incomplete. Debug APK will still be built."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$SHELL_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/shell.keystore
+          if [ ! -s /tmp/shell.keystore ]; then
+            echo "::warning::Keystore data could not be decoded. Debug APK will still be built."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! keytool -list -keystore /tmp/shell.keystore -storepass "$SHELL_KEYSTORE_PASSWORD" -alias "$SHELL_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::warning::Keystore store password or alias is incorrect. Debug APK will still be built; signed release is skipped."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "SHELL_KEYSTORE_FILE=/tmp/shell.keystore" >> "$GITHUB_ENV"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build APKs
-        run: gradle -p android-shell assembleDebug assembleRelease
+      - name: Validate site URL
+        run: |
+          if [ -z "$SHELL_SITE_URL" ]; then
+            echo "::error::请设置 Actions Variable SHELL_SITE_URL，或在手动运行时填写 site_url。"
+            exit 1
+          fi
+          case "$SHELL_SITE_URL" in
+            https://*) ;;
+            *) echo "::error::SHELL_SITE_URL 必须使用 HTTPS。"; exit 1 ;;
+          esac
+
+      - name: Build Debug APK
+        run: gradle -p android-shell assembleDebug
+
+      - name: Build signed Release APK
+        if: ${{ steps.signing.outputs.ready == 'true' }}
+        run: gradle -p android-shell assembleRelease
+
+      - name: Skip unsigned Release APK
+        if: ${{ steps.signing.outputs.ready != 'true' }}
+        run: echo "::notice::Signed Release APK skipped because signing secrets did not validate. Debug APK is available for testing."
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -48,8 +89,95 @@ jobs:
           name: float-shell-debug
           path: android-shell/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload release APK
+      - name: Upload signed release APK
+        if: ${{ steps.signing.outputs.ready == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: float-shell-release
+          name: float-shell-release-signed
           path: android-shell/app/build/outputs/apk/release/*.apk
+
+  build-local-ui:
+    name: Build standalone local-UI APK
+    runs-on: ubuntu-latest
+    env:
+      SHELL_KEYSTORE_BASE64: ${{ secrets.SHELL_KEYSTORE_BASE64 }}
+      SHELL_KEYSTORE_PASSWORD: ${{ secrets.SHELL_KEYSTORE_PASSWORD }}
+      SHELL_KEY_ALIAS: ${{ secrets.SHELL_KEY_ALIAS }}
+      SHELL_KEY_PASSWORD: ${{ secrets.SHELL_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decode and verify stable APK signing key
+        id: signing
+        run: |
+          set +e
+          if [ -z "$SHELL_KEYSTORE_BASE64" ] || [ -z "$SHELL_KEYSTORE_PASSWORD" ] || [ -z "$SHELL_KEY_ALIAS" ] || [ -z "$SHELL_KEY_PASSWORD" ]; then
+            echo "::warning::Release signing secrets are incomplete. Debug APK will still be built."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$SHELL_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > /tmp/shell.keystore
+          if [ ! -s /tmp/shell.keystore ]; then
+            echo "::warning::Keystore data could not be decoded. Debug APK will still be built."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! keytool -list -keystore /tmp/shell.keystore -storepass "$SHELL_KEYSTORE_PASSWORD" -alias "$SHELL_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::warning::Keystore store password or alias is incorrect. Debug APK will still be built; signed release is skipped."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "SHELL_KEYSTORE_FILE=/tmp/shell.keystore" >> "$GITHUB_ENV"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Export original Float UI into Android assets
+        env:
+          # UI stays inside the APK; only the OpenCode Go server relay is remote.
+          NEXT_PUBLIC_OPENCODE_PROXY_ORIGIN: https://float-personal-git-feature-novelai-proxy-adapters-and-e99d.vercel.app
+        run: npm run build:android-local-ui
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Build APK with packaged local UI
+        run: gradle -p android-shell -PfloatLocalUi=true assembleDebug
+
+      - name: Build signed standalone local-UI Release APK
+        if: ${{ steps.signing.outputs.ready == 'true' }}
+        run: gradle -p android-shell -PfloatLocalUi=true assembleRelease
+
+      - name: Verify local UI JavaScript and CSS are inside the APK
+        run: |
+          APK="android-shell/app/build/outputs/apk/debug/app-debug.apk"
+          unzip -Z1 "$APK" > /tmp/float-apk-files.txt
+          grep -q 'assets/_next/static/css/' /tmp/float-apk-files.txt || { echo "::error::APK is missing Next.js CSS under assets/_next/static/css"; exit 1; }
+          grep -q 'assets/_next/static/chunks/' /tmp/float-apk-files.txt || { echo "::error::APK is missing Next.js JavaScript chunks under assets/_next/static/chunks"; exit 1; }
+
+      - name: Upload standalone local-UI APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: float-local-ui-debug
+          path: android-shell/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload signed standalone local-UI Release APK
+        if: ${{ steps.signing.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: float-local-ui-release-signed
+          path: android-shell/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

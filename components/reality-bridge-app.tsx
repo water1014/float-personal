@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 
 import { loadCharacters } from "@/lib/character-storage";
+import { capturePhoneScreen, isFloatAndroidShell } from "@/lib/android-device";
 import { CLOUD_BACKUP_BUCKET, normalizeBackupUrl } from "@/lib/cloud-backup/config";
 import { pollRealityBridgeNow, REALITY_BRIDGE_FEED_UPDATED_EVENT } from "@/components/reality-bridge-scheduler";
 import {
@@ -245,8 +246,10 @@ export function RealityBridgeApp({ onClose, onNotice }: {
   const [bridgeToken, setBridgeToken] = useState("");
   const [closing, setClosing] = useState(false);
   const [spinTurns, setSpinTurns] = useState(0);
-  const [mainSec, setMainSec] = useState<"rules" | "shortcuts" | "queries" | "screen">("rules");
+  const [mainSec, setMainSec] = useState<"rules" | "shortcuts" | "queries" | "screen" | "device">(() => isFloatAndroidShell() ? "device" : "rules");
   const [screenChat, setScreenChat] = useState<ScreenChatSettings>(() => loadScreenChatSettings());
+  const [androidScreenChatBusy, setAndroidScreenChatBusy] = useState(false);
+  const [androidScreenChatReply, setAndroidScreenChatReply] = useState("");
   const [editingScreenChat, setEditingScreenChat] = useState<ScreenChatSettings | null>(null);
   const [histSec, setHistSec] = useState<"feed" | "commands">("feed");
   const [confirmClear, setConfirmClear] = useState(false);
@@ -699,6 +702,42 @@ export function RealityBridgeApp({ onClose, onNotice }: {
     setDwizMax(m => Math.max(m, next));
   }, [editingItem, dwizStep, saveEditingItem, onNotice]);
 
+  const runAndroidScreenChat = useCallback(async () => {
+    if (!isFloatAndroidShell()) {
+      onNotice?.("此功能需要在 Float Android APK 中使用");
+      return;
+    }
+    if (!screenChat.enabled || !screenChat.characterId) {
+      onNotice?.("请先配置并启用屏幕速聊");
+      return;
+    }
+    if (!personalScreenChatReady || !bridgeToken) {
+      onNotice?.("请先完成个人云部署并等待现实桥同步");
+      return;
+    }
+    if (androidScreenChatBusy) return;
+    setAndroidScreenChatBusy(true);
+    setAndroidScreenChatReply("");
+    try {
+      onNotice?.("正在请求 Android 屏幕捕获授权…");
+      const image = await capturePhoneScreen();
+      const response = await fetch(screenChatUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: bridgeToken, image, imageType: "image/jpeg" }),
+      });
+      const data = await response.json().catch(() => ({})) as { reply?: string; error?: string };
+      if (!response.ok || data.error) throw new Error(data.error || `屏幕速聊失败（HTTP ${response.status}）`);
+      const reply = String(data.reply ?? "").trim();
+      setAndroidScreenChatReply(reply || "角色已收到屏幕内容，回复正在同步到原聊天窗口。");
+      onNotice?.("屏幕已发送，回复已交给角色会话");
+    } catch (error) {
+      onNotice?.(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAndroidScreenChatBusy(false);
+    }
+  }, [screenChat, personalScreenChatReady, bridgeToken, androidScreenChatBusy, screenChatUrl, onNotice]);
+
   /* 屏幕速聊向导：单例配置也沿用其他能力的「卡片 → 分步编辑」交互。 */
   const openScreenChatEditor = useCallback((existing: boolean) => {
     setEditingScreenChat({
@@ -905,28 +944,37 @@ export function RealityBridgeApp({ onClose, onNotice }: {
           {tab === "main" ? (
             <section>
               <div className="rb-hello">
-                <h3>iOS现实桥</h3>
-                <button
-                  type="button"
-                  className="rb-add"
-                  disabled={mainSec === "screen" && Boolean(screenChat.characterId)}
-                  aria-label={mainSec === "rules" ? "新建联动" : mainSec === "shortcuts" ? "新建快捷动作" : mainSec === "queries" ? "新建数据项" : screenChat.characterId ? "屏幕速聊已配置" : "配置屏幕速聊"}
-                  onClick={() => {
-                    if (mainSec === "rules") openRuleEditor(newRule(), false);
-                    else if (mainSec === "shortcuts") openShortcutEditor(newShortcutAction(), false);
-                    else if (mainSec === "queries") openDataItemEditor(newDataItem(), false);
-                    else openScreenChatEditor(false);
-                  }}
-                >＋</button>
+                <h3>现实桥</h3>
+                {mainSec !== "device" ? (
+                  <button
+                    type="button"
+                    className="rb-add"
+                    disabled={mainSec === "screen" && Boolean(screenChat.characterId)}
+                    aria-label={mainSec === "rules" ? "新建联动" : mainSec === "shortcuts" ? "新建快捷动作" : mainSec === "queries" ? "新建数据项" : screenChat.characterId ? "屏幕速聊已配置" : "配置屏幕速聊"}
+                    onClick={() => {
+                      if (mainSec === "rules") openRuleEditor(newRule(), false);
+                      else if (mainSec === "shortcuts") openShortcutEditor(newShortcutAction(), false);
+                      else if (mainSec === "queries") openDataItemEditor(newDataItem(), false);
+                      else openScreenChatEditor(false);
+                    }}
+                  >＋</button>
+                ) : null}
               </div>
 
               <div className="rb-tiles">
-                <div className="rb-tile"><i>云端存储</i><b className={ready ? "ok" : "warn"}>{ready ? "已连接" : "未配置"}</b></div>
+                {isFloatAndroidShell() ? (
+                  <div className="rb-tile"><i>Android 本机桥</i><b className="ok">本地直连</b></div>
+                ) : (
+                  <div className="rb-tile"><i>云端存储</i><b className={ready ? "ok" : "warn"}>{ready ? "已连接" : "未配置"}</b></div>
+                )}
                 <div className="rb-tile"><i>今日收到</i><b>{feed.filter(entry => isToday(entry.receivedAt)).length} 条</b></div>
                 <div className="rb-tile"><i>联动启用</i><b>{rules.filter(rule => rule.enabled).length} / {rules.length}</b></div>
               </div>
-              {!ready ? (
+              {!ready && !isFloatAndroidShell() ? (
                 <p className="rb-hint" style={{ padding: "8px 4px 0" }}>请前往「设置 → 数据管理 → 云端备份」填写 Supabase 配置；现实桥与云端备份共用同一存储空间。</p>
+              ) : null}
+              {isFloatAndroidShell() ? (
+                <p className="rb-hint" style={{ padding: "8px 4px 0" }}>Android 本机能力通过 Float APK 原生接口运行，不依赖云端存储。屏幕、位置、使用情况等敏感权限会在需要时由 Android 单独授权；涉及点击、输入或修改数据的操作会先等待你的确认。</p>
               ) : null}
 
             </section>
@@ -986,12 +1034,38 @@ export function RealityBridgeApp({ onClose, onNotice }: {
               <>
                   <div className="rb-chipbar">
                     <div className="rb-chips">
-                      <button type="button" className={`rb-chip${mainSec === "rules" ? " active" : ""}`} onClick={() => setMainSec("rules")}>自动联动</button>
-                      <button type="button" className={`rb-chip${mainSec === "shortcuts" ? " active" : ""}`} onClick={() => setMainSec("shortcuts")}>快捷动作</button>
-                      <button type="button" className={`rb-chip${mainSec === "queries" ? " active" : ""}`} onClick={() => setMainSec("queries")}>主动查询</button>
-                      <button type="button" className={`rb-chip${mainSec === "screen" ? " active" : ""}`} onClick={() => setMainSec("screen")}>屏幕速聊</button>
+                      {isFloatAndroidShell() ? (
+                        <>
+                          <button type="button" className={`rb-chip${mainSec === "device" ? " active" : ""}`} onClick={() => setMainSec("device")}>手机本机</button>
+                          <button type="button" className={`rb-chip${mainSec === "screen" ? " active" : ""}`} onClick={() => setMainSec("screen")}>屏幕速聊</button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className={`rb-chip${mainSec === "rules" ? " active" : ""}`} onClick={() => setMainSec("rules")}>自动联动</button>
+                          <button type="button" className={`rb-chip${mainSec === "shortcuts" ? " active" : ""}`} onClick={() => setMainSec("shortcuts")}>快捷动作</button>
+                          <button type="button" className={`rb-chip${mainSec === "queries" ? " active" : ""}`} onClick={() => setMainSec("queries")}>主动查询</button>
+                          <button type="button" className={`rb-chip${mainSec === "screen" ? " active" : ""}`} onClick={() => setMainSec("screen")}>屏幕速聊</button>
+                        </>
+                      )}
                     </div>
                   </div>
+                  {mainSec === "device" && isFloatAndroidShell() ? (
+                    <div className="rb-card">
+                      <div className="rb-feed-head">
+                        <span className="rb-type">ANDROID NATIVE BRIDGE</span>
+                        <span className="rb-cmd-mark succeeded">已接入</span>
+                      </div>
+                      <h4>手机本机能力</h4>
+                      <p className="rb-rsum">角色可在聊天中直接调用 Float APK 的 Android 原生接口。无需 iCloud 快捷指令，也不依赖 Supabase 云端快照。</p>
+                      <div className="rb-device-capabilities">
+                        <p><b>读取状态</b>：设备信息、电量、网络、声音、已安装应用、应用使用时间、定位与传感器。</p>
+                        <p><b>查看内容</b>：当前屏幕、屏幕截图，以及你通过系统文件选择器授权的文件和目录。</p>
+                        <p><b>执行操作</b>：点击控件、滑动、输入文字、启动应用、系统返回/主页，以及日历和闹钟管理。</p>
+                      </div>
+                      <p className="rb-hint">首次使用前，在工具箱开启「现实桥」。屏幕辅助操作需要你在 Android 设置中开启 Float 无障碍服务；位置、使用情况、日历等权限会在首次调用时单独申请。</p>
+                      <p className="rb-hint">读取操作按需执行。会改变手机状态的操作会先显示确认请求，只有你确认后才会执行。</p>
+                    </div>
+                  ) : null}
                   {mainSec === "rules" ? (rules.length === 0 ? (
                     <div className="rb-empty">
                       <b>还没有联动</b>
@@ -1101,7 +1175,7 @@ export function RealityBridgeApp({ onClose, onNotice }: {
                             <span className="rb-type">{personalScreenChatReady ? "个人云已连接" : "需要更新个人云"}</span>
                           </div>
                           <b>屏幕速聊</b>
-                          <p className="rb-rsum">双击悬浮球，把当前屏幕交给 {charName(screenChat.characterId)}，并在系统弹窗里连续聊天。</p>
+                          <p className="rb-rsum">{isFloatAndroidShell() ? `使用 Android 屏幕捕获，把当前屏幕交给 ${charName(screenChat.characterId)}，回复同步到原聊天窗口。` : `双击 iPhone 悬浮球，把当前屏幕交给 ${charName(screenChat.characterId)}，并在系统弹窗里连续聊天。`}</p>
                           <div className="rb-rfoot">
                             <span className="rb-rstate">{screenChat.enabled ? "开启" : "已停用"}</span>
                             <button
@@ -1119,11 +1193,21 @@ export function RealityBridgeApp({ onClose, onNotice }: {
                             />
                           </div>
                         </div>
+                        {isFloatAndroidShell() ? (
+                          <div className="rb-rcard" style={{ padding: 14 }}>
+                            <b>Android 屏幕速聊</b>
+                            <p className="rb-rsum">每次点击都会由 Android 系统弹出屏幕捕获授权，确认后才会把当前画面发送给所选角色。</p>
+                            <button type="button" className="rb-btn" disabled={androidScreenChatBusy || !screenChat.enabled || !personalScreenChatReady} onClick={() => void runAndroidScreenChat()}>
+                              {androidScreenChatBusy ? "正在处理…" : "授权截屏并发送"}
+                            </button>
+                            {androidScreenChatReply ? <p className="rb-help" style={{ whiteSpace: "pre-wrap" }}>{androidScreenChatReply}</p> : null}
+                          </div>
+                        ) : null}
                       </div>
                     ) : (
                       <div className="rb-empty">
                         <b>还没有配置屏幕速聊</b>
-                        <p>双击 iPhone 悬浮球，把当前屏幕发给角色，并直接在系统弹窗里连续聊天。</p>
+                        <p>{isFloatAndroidShell() ? "配置角色后，可通过 Android 系统屏幕捕获授权，把当前屏幕交给角色。" : "双击 iPhone 悬浮球，把当前屏幕发给角色，并直接在系统弹窗里连续聊天。"}</p>
                         <button type="button" className="rb-btn" onClick={() => openScreenChatEditor(false)}>开始配置</button>
                       </div>
                     )
@@ -2036,14 +2120,18 @@ export function RealityBridgeApp({ onClose, onNotice }: {
 
               {screenWizStep === 3 ? (
                 <div className="rb-wiz-page">
-                  <p className="rb-wiz-intro">推荐直接导入已经搭好的「屏幕速聊」，导入时按提示填写你的接口地址和令牌。</p>
-                  <a
-                    className="rb-btn rb-shortcut-import"
-                    href={SCREEN_CHAT_SHORTCUT_URL}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    aria-label="打开 iCloud 导入屏幕速聊快捷指令"
-                  >一键导入屏幕速聊</a>
+                  <p className="rb-wiz-intro">{isFloatAndroidShell() ? "Android 版不需要 iCloud 快捷指令。保存角色配置后，回到现实桥点击「授权截屏并发送」，由系统逐次授权屏幕捕获。" : "推荐直接导入已经搭好的「屏幕速聊」，导入时按提示填写你的接口地址和令牌。"}</p>
+                  {!isFloatAndroidShell() ? (
+                                      <a
+                                        className="rb-btn rb-shortcut-import"
+                                        href={SCREEN_CHAT_SHORTCUT_URL}
+                                        target="_blank"
+                                        rel="noreferrer noopener"
+                                        aria-label="打开 iCloud 导入屏幕速聊快捷指令"
+                                      >一键导入屏幕速聊</a>
+                  ) : (
+                    <div className="rb-wiz-ok">✓ Android 原生屏幕捕获已接入，无需安装 iOS 快捷指令</div>
+                  )}
                   <div>
                     <p className="rb-wiz-tip">问题 1 · 接口地址</p>
                     <div className="rb-code" onClick={() => copy(screenChatUrl, "接口地址")}><code>{screenChatUrl}</code><span className="rb-copy">复制</span></div>
@@ -2056,7 +2144,7 @@ export function RealityBridgeApp({ onClose, onNotice }: {
                       <p className="rb-hint">个人云连通后这里会显示你的专属令牌。</p>
                     )}
                   </div>
-                  <p className="rb-hint rb-screen-chat-bind-hint">导入完成后，到系统「设置 → 辅助功能 → 触控 → 辅助触控」，把「轻点两下」设为这条快捷指令。</p>
+                  <p className="rb-hint rb-screen-chat-bind-hint">{isFloatAndroidShell() ? "屏幕捕获只会在你点击按钮后启动；Android 系统会显示独立授权提示，你可以随时取消。" : "导入完成后，到系统「设置 → 辅助功能 → 触控 → 辅助触控」，把「轻点两下」设为这条快捷指令。"}</p>
 
                   <details className="rb-more rb-screen-chat-manual">
                     <summary>需要手动搭建？展开完整步骤</summary>

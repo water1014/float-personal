@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, ChevronLeft, Code, Image as ImageIcon, MessageSquare, MoreHorizontal, RotateCcw, Sparkles, Trash2, UserRound } from "lucide-react";
+import { AlertCircle, ChevronLeft, Code, FileText, Image as ImageIcon, MessageSquare, MoreHorizontal, Paperclip, RotateCcw, Sparkles, Trash2, UserRound } from "lucide-react";
 import { PageShell } from "@/components/ui/page-shell";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
@@ -45,6 +45,7 @@ import { ChatFallbackAvatar } from "./chat-fallback-avatar";
 import { CHAT_APP_SETTINGS_UPDATED_EVENT, loadChatAppSettings } from "@/lib/chat-storage";
 import { shouldSendChatInputOnEnter } from "@/lib/chat-input-keyboard";
 import { useChatBottomReserve } from "./use-chat-bottom-reserve";
+import { extractChatFileText, buildChatFilePrompt } from "@/lib/chat-file-utils";
 
 type MascotChatRoomProps = {
     onBack: () => void;
@@ -64,12 +65,44 @@ function isLikelyImageFile(file: File): boolean {
     return file.type.startsWith("image/") || IMAGE_FILE_EXT_RE.test(file.name) || !file.type;
 }
 
-function fileToDataUrl(file: Blob): Promise<string> {
+async function fileToDataUrl(file: Blob): Promise<string> {
+    if (file.size > 20 * 1024 * 1024) {
+        throw new Error("单张图片不能超过 20 MB");
+    }
+
+    // 小卷独立聊天此前直接把相机原图转成 Base64，手机拍摄的大图容易
+    // 让请求体膨胀到模型/网关限制之外。统一缩放并压缩为 JPEG 后再入历史。
+    let imageBlob: Blob = file;
+    if (typeof createImageBitmap === "function") {
+        const bitmap = await createImageBitmap(file);
+        try {
+            const maxEdge = 2048;
+            const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+            const width = Math.max(1, Math.round(bitmap.width * scale));
+            const height = Math.max(1, Math.round(bitmap.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const context = canvas.getContext("2d");
+            if (!context) throw new Error("无法处理图片，请换一张图片重试");
+            context.drawImage(bitmap, 0, 0, width, height);
+            const compressed = await new Promise<Blob>((resolve, reject) => {
+                canvas.toBlob((blob) => {
+                    if (blob) resolve(blob);
+                    else reject(new Error("图片压缩失败"));
+                }, "image/jpeg", 0.82);
+            });
+            imageBlob = compressed;
+        } finally {
+            bitmap.close();
+        }
+    }
+
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onerror = () => reject(new Error("图片读取失败"));
         reader.onload = () => resolve(String(reader.result || ""));
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(imageBlob);
     });
 }
 
@@ -462,6 +495,7 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
     const [backgroundUrl, setBackgroundUrl] = useState("");
     const [inputText, setInputText] = useState("");
     const [pendingImages, setPendingImages] = useState<string[]>([]);
+    const [pendingFiles, setPendingFiles] = useState<Array<{ name: string; size: number; prompt: string }>>([]);
     const [imagePreviewCache, setImagePreviewCache] = useState<Record<string, string>>({});
     const [showEmojiPanel, setShowEmojiPanel] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
@@ -481,7 +515,7 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
     const longPressStartRef = useRef<ContextMenuAnchor | null>(null);
     const longPressTriggeredRef = useRef(false);
     const identity = useMemo(() => resolveUserIdentity(), []);
-    useChatBottomReserve(wrapperRef, scrollRef, `${showEmojiPanel}:${pendingImages.length}`);
+    useChatBottomReserve(wrapperRef, scrollRef, `${showEmojiPanel}:${pendingImages.length}:${pendingFiles.length}`);
     const allVisibleMessageEntries = useMemo(() => (
         chat.messages
             .map((msg, rawIndex) => ({ msg, rawIndex }))
@@ -649,19 +683,52 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
         if (!files || files.length === 0) return;
         const refs: string[] = [];
         const previews: Record<string, string> = {};
+        const failures: string[] = [];
         for (const file of Array.from(files)) {
-            if (!isLikelyImageFile(file)) continue;
+            if (!isLikelyImageFile(file)) {
+                failures.push(`${file.name}：不是可识别的图片`);
+                continue;
+            }
             try {
                 const ref = await fileToDataUrl(file);
                 refs.push(ref);
                 previews[ref] = ref;
             } catch (error) {
                 console.warn("[MascotChatRoom] image read failed:", error);
+                failures.push(`${file.name}：${error instanceof Error ? error.message : "读取失败"}`);
             }
         }
         if (refs.length > 0) {
             setImagePreviewCache((prev) => ({ ...prev, ...previews }));
             setPendingImages((prev) => [...prev, ...refs].slice(0, 4));
+        }
+        if (failures.length > 0) {
+            window.dispatchEvent(new CustomEvent("global-notice", {
+                detail: failures.slice(0, 2).join("；"),
+            }));
+        }
+    }, []);
+
+    const handlePickFiles = useCallback(async (files: File[] | FileList | null) => {
+        if (!files || files.length === 0) return;
+        const picked = Array.from(files).slice(0, 5);
+        const next: Array<{ name: string; size: number; prompt: string }> = [];
+        const failures: string[] = [];
+        for (const file of picked) {
+            if (file.size > 20 * 1024 * 1024) {
+                failures.push(`${file.name}：文件超过 20 MB`);
+                continue;
+            }
+            try {
+                const extracted = await extractChatFileText(file);
+                next.push({ name: file.name, size: file.size, prompt: buildChatFilePrompt(file.name, file.size, extracted) });
+            } catch (error) {
+                failures.push(`${file.name}：${error instanceof Error ? error.message : "读取失败"}`);
+            }
+        }
+        if (next.length > 0) setPendingFiles((prev) => [...prev, ...next].slice(0, 5));
+        if (failures.length > 0) {
+            window.dispatchEvent(new CustomEvent("global-notice", { detail: failures.slice(0, 2).join("；") }));
         }
     }, []);
 
@@ -686,13 +753,17 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
             return;
         }
         const text = inputText.trim();
-        if (!text && pendingImages.length === 0) return;
+        if (!text && pendingImages.length === 0 && pendingFiles.length === 0) return;
         setInputText("");
         textareaRef.current?.style.setProperty("height", "auto");
         const images = pendingImages;
+        const files = pendingFiles;
         setPendingImages([]);
+        setPendingFiles([]);
         setShowEmojiPanel(false);
-        await sendMascotMessage({ text, images, context });
+        const messageText = [text, ...files.map((file) => file.prompt)].filter(Boolean).join("\n\n");
+        const displayText = [text, ...files.map((file) => `📎 ${file.name}`)].filter(Boolean).join("\n");
+        await sendMascotMessage({ text: messageText, displayText, images, context });
     };
 
     const handleGenerateReply = async () => {
@@ -1108,8 +1179,15 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
             </div>
 
             <div className="chat-input-bar chat-room-main-pane flex flex-col" data-ui="input">
-                {pendingImages.length > 0 && (
+                {(pendingImages.length > 0 || pendingFiles.length > 0) && (
                     <div className="mascot-pending-strip">
+                        {pendingFiles.map((file, idx) => (
+                            <div key={`${file.name}-${idx}`} className="mascot-pending-file-chip">
+                                <FileText size={14} />
+                                <span>{file.name}</span>
+                                <button type="button" onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}>×</button>
+                            </div>
+                        ))}
                         {pendingImages.map((ref, idx) => {
                             const url = imagePreviewCache[ref];
                             return (
@@ -1156,6 +1234,25 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
                 <div className="chat-input-actions">
                     <label
                         className="ui-bare-btn text-[var(--c-text)]"
+                        aria-disabled={chat.isThinking}
+                        title="发送文件"
+                        onClick={(event) => { if (chat.isThinking) event.preventDefault(); }}
+                    >
+                        <Paperclip size={22} strokeWidth={1.6} />
+                        <input
+                            type="file"
+                            multiple
+                            accept=".txt,.md,.markdown,.html,.htm,.css,.js,.jsx,.ts,.tsx,.json,.jsonl,.xml,.svg,.yaml,.yml,.toml,.ini,.csv,.tsv,.py,.java,.kt,.kts,.dart,.go,.rs,.c,.h,.cpp,.hpp,.sh,.sql,.graphql,.vue,.svelte,.php,.rb,.swift,.docx,.pptx,.xlsx"
+                            className="hidden"
+                            onChange={(event) => {
+                                const files = event.currentTarget.files ? Array.from(event.currentTarget.files) : [];
+                                event.currentTarget.value = "";
+                                void handlePickFiles(files);
+                            }}
+                        />
+                    </label>
+                    <label
+                        className="ui-bare-btn text-[var(--c-text)]"
                         aria-disabled={chat.isThinking || pendingImages.length >= 4}
                         title={pendingImages.length >= 4 ? "最多 4 张图" : "添加图片"}
                         onClick={(event) => {
@@ -1186,7 +1283,7 @@ export function MascotChatRoom({ onBack, onDeleted }: MascotChatRoomProps) {
                     <button
                         type="button"
                         onClick={() => void handleSend()}
-                        disabled={!chat.isThinking && !inputText.trim() && pendingImages.length === 0}
+                        disabled={!chat.isThinking && !inputText.trim() && pendingImages.length === 0 && pendingFiles.length === 0}
                         className="ui-bare-btn text-[var(--c-text)]"
                         aria-label={chat.isThinking ? "停止生成" : "发送"}
                     >

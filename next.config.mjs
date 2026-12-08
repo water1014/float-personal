@@ -21,6 +21,9 @@ function resolveDistDir() {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Android local-UI builds export the existing React interface as static assets.
+  // The hosted Next.js build remains unchanged unless this flag is explicitly set.
+  ...(process.env.FLOAT_ANDROID_LOCAL_UI === "1" ? { output: "export" } : {}),
   typedRoutes: true,
   outputFileTracingRoot: projectRoot,
   distDir: resolveDistDir(),

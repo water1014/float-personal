@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   Heart,
   Home,
+  ExternalLink,
   ImagePlus,
   Loader2,
   MapPin,
@@ -2513,6 +2514,15 @@ export function XiaohongshuApp({ onClose, onNotice, visible = true, onIdle, onBu
             )}
           </div>
           {!isMessageSubpage ? <div className="cp-appbar-actions">
+            <button
+              type="button"
+              className="cp-float-refresh xhs-icon-action"
+              onClick={() => { window.location.href = "https://www.xiaohongshu.com/explore"; }}
+              aria-label="打开真实小红书"
+              title="打开真实小红书"
+            >
+              <ExternalLink size={18} strokeWidth={1.8} />
+            </button>
             <button
               type="button"
               className="cp-float-refresh xhs-icon-action xhs-icon-action--refresh"

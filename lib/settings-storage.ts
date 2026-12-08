@@ -45,35 +45,15 @@ import { isGenerationParameterKey } from "./generation-parameters";
 // --- Unsupported import format detection ---
 export const UNSUPPORTED_IMPORT_FORMAT = "UNSUPPORTED_IMPORT_FORMAT";
 
-/** Preset fingerprint fields never present in our exports. */
-const UNSUPPORTED_PRESET_FIELDS = [
-    // API/model provider fields
-    "chat_completion_source", "openai_model", "claude_model", "windowai_model",
-    "reverse_proxy", "proxy_password", "mancer_model", "togetherai_model",
-    "ollama_model", "preset_settings_type", "api_url_scale",
-    // External generation/feature fields
-    "assistant_prefill", "assistant_impersonation", "claude_use_sysprompt",
-    "use_makersuite_sysprompt", "squash_system_messages", "image_inlining",
-    "continue_prefill", "function_calling", "seed", "n",
-];
-
-function isUnsupportedPresetFormat(obj: Record<string, unknown>): boolean {
-    return UNSUPPORTED_PRESET_FIELDS.some(f => f in obj);
+function isUnsupportedPresetFormat(_obj: Record<string, unknown>): boolean {
+    // SillyTavern exports include provider-specific fields that are not portable
+    // to Float. Ignore those fields while importing portable prompts/parameters.
+    return false;
 }
 
-/** World book shapes with unsupported root/entry fields. */
-const UNSUPPORTED_WB_ROOT_FIELDS = ["recursiveScan", "caseSensitive", "originalData", "globalSelect"];
-const UNSUPPORTED_WB_ENTRY_FIELDS = ["selectiveLogic", "secondary_keys", "extensions", "characterFilter", "vectorized"];
-
-function isUnsupportedWorldBookFormat(obj: Record<string, unknown>): boolean {
-    // Root-level external fields
-    if (UNSUPPORTED_WB_ROOT_FIELDS.some(f => f in obj)) return true;
-    // Dictionary entries are treated as unsupported import format
-    if (obj.entries && typeof obj.entries === "object" && !Array.isArray(obj.entries)) return true;
-    // Check entry-level external fields
-    const entries = Array.isArray(obj.entries) ? obj.entries : (obj.entries && typeof obj.entries === "object" ? Object.values(obj.entries) : []);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    if (entries.length > 0 && entries.some((e: any) => e && UNSUPPORTED_WB_ENTRY_FIELDS.some(f => f in e))) return true;
+/** Tavern World Info supports both array and uid-keyed entry collections. */
+function isUnsupportedWorldBookFormat(_obj: Record<string, unknown>): boolean {
+    // Map supported fields and ignore runtime-only extension metadata.
     return false;
 }
 
@@ -431,6 +411,22 @@ export function createWorldBook(name: string): WorldBookConfig {
     };
 }
 
+function normalizeImportedWorldBookPosition(value: unknown): WorldBookEntry["position"] {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string") {
+        const normalized = value.trim().toLowerCase();
+        if (/^\d+$/.test(normalized)) return Number(normalized);
+        const aliases: Record<string, WorldBookEntry["position"]> = {
+            before: "before_char", before_char: "before_char",
+            after: "after_char", after_char: "after_char",
+            before_em: "before_em", after_em: "after_em",
+            before_an: "before_an", after_an: "after_an",
+        };
+        return aliases[normalized] ?? "before_char";
+    }
+    return "before_char";
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function parseWorldBookEntry(e: any): WorldBookEntry {
     // Resolve key: support arrays, strings, and fallback field names
@@ -438,7 +434,10 @@ function parseWorldBookEntry(e: any): WorldBookEntry {
     if (Array.isArray(e.key)) {
         key = e.key.join(",");
     } else {
-        key = String(e.key ?? e.keysecondary ?? e.keyword ?? e.keys?.join(",") ?? "");
+        const primary = e.key ?? e.keyword ?? e.keys?.join(",") ?? "";
+        const secondary = e.keysecondary ?? e.secondary_keys ?? [];
+        const secondaryText = Array.isArray(secondary) ? secondary.join(",") : String(secondary || "");
+        key = [String(primary), secondaryText].filter(Boolean).join(",");
     }
     // Merge disable/disabled/enabled: entry is disabled if disable=true OR enabled=false
     const isDisabled = Boolean(e.disable || e.disabled || false) || (e.enabled === false);
@@ -450,10 +449,10 @@ function parseWorldBookEntry(e: any): WorldBookEntry {
         use_regex: Boolean(e.use_regex || e.isRegex || false),
         disable: isDisabled,
         constant: Boolean(e.constant || false),
-        position: e.position !== undefined ? (typeof e.position === "string" && /^\d+$/.test(e.position) ? Number(e.position) : e.position) : "before_char",
-        depth: Number(e.depth) || 0,
+        position: normalizeImportedWorldBookPosition(e.position),
+        depth: Number(e.depth ?? e.insertion_order_depth) || 0,
         probability: Number(e.probability) || 100,
-        useProbability: Boolean(e.useProbability || false),
+        useProbability: Boolean(e.useProbability ?? e.use_probability ?? false),
         role: Number(e.role) || 0,
         insertion_order: Number(e.order ?? e.insertion_order ?? 50),
     };
@@ -695,6 +694,8 @@ export const DEFAULT_IMAGE_GENERATION_SETTINGS: ImageGenerationSettings = {
     extraPrompt: "",
     novelai: {
         apiKey: "",
+        baseUrl: "https://image.novelai.net",
+        protocol: "native",
         activePresetId: DEFAULT_NOVELAI_PRESET.id,
         presets: [DEFAULT_NOVELAI_PRESET],
     },
@@ -713,7 +714,11 @@ function normalizeNovelAiPreset(preset: Partial<import("./settings-types").Novel
     return {
         id: typeof preset?.id === "string" && preset.id.trim() ? preset.id.trim() : `preset_nai_${Date.now()}_${index}`,
         name: typeof preset?.name === "string" && preset.name.trim() ? preset.name.trim() : `预设 ${index + 1}`,
-        model: normalizeNovelAiModel(preset?.model),
+        // Migrate only the untouched built-in default from the old V4 default to V4.5.
+        // Explicitly selected models and custom presets remain unchanged.
+        model: preset?.id === "preset_default_anime" && preset?.model === "nai-diffusion-4-curated-preview"
+            ? "nai-diffusion-4-5-curated"
+            : normalizeNovelAiModel(preset?.model),
         resolution: normalizeNovelAiResolution(preset?.resolution),
         steps: normalizeNovelAiSteps(preset?.steps),
         scale: normalizeNovelAiScale(preset?.scale),
@@ -791,6 +796,8 @@ function normalizeImageGenerationSettings(settings: Partial<ImageGenerationSetti
 
     const novelai: import("./settings-types").NovelAiSettings = {
         apiKey: typeof rawNai?.apiKey === "string" ? rawNai.apiKey : "",
+        baseUrl: typeof rawNai?.baseUrl === "string" ? rawNai.baseUrl.trim() : DEFAULT_IMAGE_GENERATION_SETTINGS.novelai!.baseUrl,
+        protocol: rawNai?.protocol === "openai-compatible" ? "openai-compatible" : "native",
         activePresetId,
         presets: naiPresets,
     };

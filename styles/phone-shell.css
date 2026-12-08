@@ -1455,3 +1455,21 @@
 .folder-dots .dot.active {
   background: color-mix(in srgb, var(--c-home-label, #ffffff) 85%, transparent);
 }
+
+
+/* Native Android shell: WebView already starts below the system status bar. Keep this outside
+   the pointer/hover media query because Android WebView reports those capabilities inconsistently. */
+html[data-native-shell="1"] .phone-shell {
+  --safe-area-top: 0px;
+  --phone-titlebar-safe-top: 0px;
+  --page-header-safe-top: 0px;
+  --home-grid-top-offset: 16px;
+}
+
+html[data-native-shell="1"] .phone-shell > .phone-status-bar {
+  display: none;
+}
+
+html[data-native-shell="1"] .phone-shell-wrap {
+  margin-top: 0;
+}

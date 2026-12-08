@@ -46,6 +46,8 @@ export type DiaryEntryTimerSettings = {
   intervalHours: number;
   characterIds: string[];
   lastRunAtByCharacter: Record<string, string>;
+  retryAfterByCharacter?: Record<string, string>;
+  lastErrorByCharacter?: Record<string, string>;
 };
 
 export const DEFAULT_DIARY_ENTRY_TIMER_SETTINGS: DiaryEntryTimerSettings = {

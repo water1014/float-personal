@@ -4,6 +4,7 @@
 
 import type { ApiConfig } from "./settings-types";
 import { pushApiLog } from "./api-log-store";
+import { nativeOpenCodeFetch } from "./native-opencode-http";
 
 const SIMPLE_ANTHROPIC_AUTO_MAX_TOKENS = 8192;
 
@@ -25,6 +26,7 @@ export function determineBaseUrl(config: { provider: string; baseUrl?: string })
         case "Zhipu":       return "https://open.bigmodel.cn/api/paas/v4";
         case "SiliconFlow": return "https://api.siliconflow.cn/v1";
         case "TogetherAI":  return "https://api.together.xyz/v1";
+        case "OpenCode Go": return "https://opencode.ai/inference/go/openai/v1";
         case "Custom":      return ""; // must be set via baseUrl
         default:            return "";
     }
@@ -45,7 +47,7 @@ export function buildChatCompletionsUrl(baseUrl: string): string {
  * Handles provider-specific headers (OpenRouter, Anthropic, etc.)
  * and custom proxy/relay sites that use standard Bearer auth.
  */
-export function buildRequestHeaders(config: ApiConfig, baseUrl: string): Record<string, string> {
+export function buildRequestHeaders(config: ApiConfig, baseUrl: string, sessionId?: string): Record<string, string> {
     const headers: Record<string, string> = {
         "Content-Type": "application/json",
     };
@@ -63,6 +65,10 @@ export function buildRequestHeaders(config: ApiConfig, baseUrl: string): Record<
     if (baseUrl.includes("openrouter.ai")) {
         headers["HTTP-Referer"] = "https://aivirtualphone.local";
         headers["X-Title"] = "AI Virtual Phone";
+    }
+
+    if (config.provider === "OpenCode Go") {
+        headers["x-opencode-session"] = sessionId || config.id;
     }
 
     return headers;
@@ -91,7 +97,7 @@ export function isNativeGoogleApi(config: ApiConfig): boolean {
 }
 
 export type SimpleLLMMessage = { role: string; content: string };
-export type SimpleLLMCallOptions = { temperature?: number; max_tokens?: number; signal?: AbortSignal; label?: string };
+export type SimpleLLMCallOptions = { temperature?: number; max_tokens?: number; signal?: AbortSignal; label?: string; allowReasoningFallback?: boolean; reasoningEffort?: "none" | "low" | "medium" | "high" | "max" };
 export type SimpleLLMCallResult = { content: string | null; error?: string; finishReason?: string; wasTruncated?: boolean };
 export type SimpleLLMRequest = {
     url: string;
@@ -170,6 +176,10 @@ export function buildSimpleLLMRequest(
             messages,
             temperature,
             ...(max_tokens ? { max_tokens } : {}),
+            // OpenCode Go / DeepSeek V4 supports reasoning_effort="none".
+            // Lightweight utility calls (such as NAI prompt translation) should not
+            // spend their small output budget on hidden reasoning tokens.
+            ...(config.provider === "OpenCode Go" && options?.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
             ...(stream ? { stream: true } : {}),
         }),
         providerKind: "openai-compatible",
@@ -200,7 +210,12 @@ export async function simpleLLMCall(
         const bodyTokenEstimate = Math.ceil(bodySize / 3);
         console.log("[simpleLLMCall] Request:", { url: fetchUrl.slice(0, 80), bodySize, bodyTokenEstimate, model: config.defaultModel });
 
-        const res = await fetch(fetchUrl, { method: "POST", headers, body, signal: options?.signal });
+        const nativeResponse = config.provider === "OpenCode Go"
+            ? nativeOpenCodeFetch(fetchUrl, { method: "POST", headers, body, signal: options?.signal })
+            : null;
+        const res = await (nativeResponse ?? fetch(fetchUrl, {
+            method: "POST", headers, body, signal: options?.signal,
+        }));
 
         if (!res.ok) {
             const errText = await res.text().catch(() => "");
@@ -218,7 +233,7 @@ export async function simpleLLMCall(
         const data = await res.json();
 
         // Extract content — try multiple response formats for maximum compatibility
-        const content = extractLLMContent(data, config.provider);
+        const content = extractLLMContent(data, config.provider, options?.allowReasoningFallback !== false);
         const finishReason = extractFinishReason(data);
         const wasTruncated = isTruncationFinishReason(finishReason);
         pushApiLog({
@@ -398,7 +413,7 @@ function extractGeminiVisibleText(parts: unknown): string | null {
     return visible || null;
 }
 
-export function extractLLMContent(data: Record<string, unknown>, provider?: string): string | null {
+export function extractLLMContent(data: Record<string, unknown>, provider?: string, allowReasoningFallback = true): string | null {
     if (!data) return null;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -428,7 +443,7 @@ export function extractLLMContent(data: Record<string, unknown>, provider?: stri
     // Last resort: reasoning models (DeepSeek-R1 / v4-pro) put their output in
     // reasoning_content and may leave content empty when max_tokens is exhausted
     // mid-thought. Surface the reasoning rather than reporting an empty response.
-    if (!raw) { const reasoning = d?.choices?.[0]?.message?.reasoning_content; if (reasoning) raw = String(reasoning).trim(); }
+    if (!raw && allowReasoningFallback) { const reasoning = d?.choices?.[0]?.message?.reasoning_content; if (reasoning) raw = String(reasoning).trim(); }
 
     if (!raw) return null;
 

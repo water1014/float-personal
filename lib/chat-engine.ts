@@ -78,7 +78,7 @@ import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { pushApiLog } from "./api-log-store";
 export { getApiLogs, clearApiLogs, type DebugInfo } from "./api-log-store";
 import { stripStateAndInnerForPrompt } from "./prompt-sanitizer";
-import { getInternalCapability, getInternalCapabilitySubToolDefinitions } from "./internal-capability-storage";
+import { getInternalCapability, getInternalCapabilitySubToolDefinitions, SEND_FILE_CAPABILITY_ID } from "./internal-capability-storage";
 import { isMediaStoreRef, loadMediaBlob } from "./media-cache-storage";
 import {
     DEFAULT_CHAT_BILINGUAL_PROMPT,
@@ -812,7 +812,7 @@ export async function sendLLMStreamRequest(
         },
     } : undefined;
     const requestMessages = toLlmRequestMessages(afterPlugins.messages);
-    const request = buildProviderRequest(config, effectivePreset, requestMessages, { stream: true });
+    const request = buildProviderRequest(config, effectivePreset, requestMessages, { stream: true, sessionId: options?.debugSessionId });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "completion" });
     const llmAbort = new AbortController();
     const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
@@ -951,7 +951,7 @@ export async function sendLLMRequest(
     const afterPlugins = await applyChatPluginLlmRequest(preset, messages, pluginPurpose, options?.debugSessionId);
     const effectivePreset = afterPlugins.preset;
     const requestMessages = toLlmRequestMessages(afterPlugins.messages);
-    const request = buildProviderRequest(config, effectivePreset, requestMessages);
+    const request = buildProviderRequest(config, effectivePreset, requestMessages, { sessionId: options?.debugSessionId });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "completion" });
     const requestBodyJson = JSON.stringify(request.body);
     const requestBodySize = requestBodyJson.length;
@@ -1146,7 +1146,7 @@ export async function sendLLMToolStreamRequest(
     const pluginPurpose = options?.appId ?? "chat";
     const afterPlugins = await applyChatPluginLlmRequest(preset, messages, pluginPurpose, options?.debugSessionId);
     const effectivePreset = afterPlugins.preset;
-    const request = buildProviderRequest(config, effectivePreset, afterPlugins.messages, { tools, stream: true, maxTokens: options?.maxTokens });
+    const request = buildProviderRequest(config, effectivePreset, afterPlugins.messages, { tools, stream: true, maxTokens: options?.maxTokens, sessionId: options?.debugSessionId });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "native-tools-stream", tools });
     const llmAbort = new AbortController();
     const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
@@ -1300,7 +1300,7 @@ export async function sendLLMToolRequest(
     const pluginPurpose = options?.appId ?? "chat";
     const afterPlugins = await applyChatPluginLlmRequest(preset, messages, pluginPurpose, options?.debugSessionId);
     const effectivePreset = afterPlugins.preset;
-    const request = buildProviderRequest(config, effectivePreset, afterPlugins.messages, { tools });
+    const request = buildProviderRequest(config, effectivePreset, afterPlugins.messages, { tools, sessionId: options?.debugSessionId });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "native-tools", tools });
     const llmAbort = new AbortController();
     const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
@@ -1577,6 +1577,7 @@ export function isNativeSingleTool(tool: EnabledTool): boolean {
     if (tool.source === "composite") return true;
     if (tool.source === "custom_app") return true;
     if (tool.source === "internal") {
+        if (tool.sourceId === SEND_FILE_CAPABILITY_ID) return true;
         const capability = getInternalCapability(tool.sourceId);
         const subTools = capability ? getInternalCapabilitySubToolDefinitions(capability) : [];
         return subTools.length === 0;
@@ -1771,7 +1772,7 @@ export function buildNativeChatTools(enabledTools: EnabledTool[], expandedSource
             const subTools = capability ? getInternalCapabilitySubToolDefinitions(capability) : [];
             if (subTools.length > 0) {
                 for (const subTool of subTools) {
-                    registerTool(subTool.name, subTool.description, subTool.parameterSchema, sourceKey);
+                    registerTool(subTool.name, subTool.description, subTool.parameterSchema, sourceKey, subTool.usageGuide);
                 }
             }
         }
@@ -1883,9 +1884,16 @@ export async function buildChatPromptMessages(
     const isOfflineMode = options?.appTags?.includes("offline") === true;
     const effectiveAppTags = mergeAppTags(options?.appTags, promptProfile?.appTags, resolvedAppId);
     const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode;
-    const enabledTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
-    const toolsEnabled = enabledTools.length > 0
-        && (options?.forceEnableTools === true || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags));
+    const configuredTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
+    const presetEnablesTools = options?.forceEnableTools === true
+        || presetIncludesToolsMacro(preset, resolvedAppId, effectiveAppTags);
+    const sendFileTool = configuredTools.find(tool =>
+        tool.source === "internal" && tool.sourceId === SEND_FILE_CAPABILITY_ID
+    );
+    const enabledTools = presetEnablesTools
+        ? configuredTools
+        : sendFileTool ? [sendFileTool] : [];
+    const toolsEnabled = enabledTools.length > 0;
     const usesNativeActions = Boolean(toolsEnabled && nativeToolProtocolForConfig(config));
     const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(character.id, resolvedAppId, {
         history: historyForPrompt,
@@ -2328,7 +2336,7 @@ async function generateNativeChatCompletion(
                             style: "native",
                             resultMarker,
                             imageMarker,
-                            request: buildProviderRequest(config, preset, snapshotMessages),
+                            request: buildProviderRequest(config, preset, snapshotMessages, { sessionId: session.id }),
                             session,
                             character,
                             userName: userIdentity?.name,
@@ -2595,7 +2603,7 @@ async function generateChatCompletionCore(
                 characterName: character.name,
                 userName: userIdentity?.name,
                 regexes,
-                request: buildProviderRequest(config, preset, toLlmRequestMessages(bailoutMessages)),
+                request: buildProviderRequest(config, preset, toLlmRequestMessages(bailoutMessages), { sessionId: session.id }),
                 replyAfter: replyAfterMessage
                     ? { localMessageId: replyAfterMessage.id, createdAt: replyAfterMessage.createdAt }
                     : undefined,
@@ -2797,7 +2805,7 @@ async function generateChatCompletionCore(
                             style: "text",
                             resultMarker,
                             imageMarker,
-                            request: buildProviderRequest(config, preset, toLlmRequestMessages(snapshotMessages)),
+                            request: buildProviderRequest(config, preset, toLlmRequestMessages(snapshotMessages), { sessionId: session.id }),
                             session,
                             character,
                             userName: userIdentity?.name,
@@ -3058,7 +3066,7 @@ export async function previewPromptRequestSnapshot(
             characterName: character.name,
             userName: userIdentity?.name ?? "用户",
         });
-        const request = buildProviderRequest(config, preset, requestMessages, { tools: nativeBundle.definitions });
+        const request = buildProviderRequest(config, preset, requestMessages, { tools: nativeBundle.definitions, sessionId: session.id });
         return publishDebugPromptSnapshot({
             request,
             config,
@@ -3074,7 +3082,7 @@ export async function previewPromptRequestSnapshot(
         });
     }
 
-    const request = buildProviderRequest(config, preset, requestMessages);
+    const request = buildProviderRequest(config, preset, requestMessages, { sessionId: session.id });
     return publishDebugPromptSnapshot({
         request,
         config,

@@ -83,7 +83,7 @@ export function MediaPreviewOverlay({
                         }}
                         style={ACTION_BUTTON_STYLE}
                     >
-                        {regenerating ? "生成中..." : "重新生成"}
+                        {regenerating ? "生成中..." : "查看/修改提示词"}
                     </button>
                 )}
             </div>

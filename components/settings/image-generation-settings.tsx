@@ -174,6 +174,8 @@ export function ImageGenerationSettings() {
         const activePreset = presets.find(p => p.id === nai?.activePresetId) || presets[0];
         return {
             apiKey: nai?.apiKey || "",
+            baseUrl: nai?.baseUrl || "https://image.novelai.net",
+            protocol: nai?.protocol === "openai-compatible" ? "openai-compatible" : "native",
             activePresetId: activePreset.id,
             presets,
             activePreset,
@@ -185,6 +187,8 @@ export function ImageGenerationSettings() {
             ...settings,
             novelai: {
                 apiKey: naiSettings.apiKey,
+                baseUrl: naiSettings.baseUrl,
+                protocol: naiSettings.protocol,
                 activePresetId: naiSettings.activePresetId,
                 presets: naiSettings.presets,
                 ...patch,
@@ -269,11 +273,15 @@ export function ImageGenerationSettings() {
         }
         setIsFetchingNaiModels(true);
         try {
-            const fetched = await fetchNovelAiModels(naiSettings.apiKey);
+            const fetched = await fetchNovelAiModels(naiSettings.apiKey, naiSettings.baseUrl, naiSettings.protocol);
             setNaiModels(fetched);
             setNaiTokenStatus({
                 success: true,
-                message: `NovelAI Token 有效，已加载 ${fetched.length} 个常用模型。`,
+                message: naiSettings.protocol === "openai-compatible"
+                    ? `已载入常用模型名称；具体可用模型以代理商文档为准。`
+                    : naiSettings.baseUrl.trim().replace(/\/+$/, "") !== "https://image.novelai.net"
+                        ? "已载入常用模型名称；第三方代理连通性请通过“测试生图”确认。"
+                        : `连接成功，已加载 ${fetched.length} 个常用模型。`,
             });
         } catch (err) {
             setNaiTokenStatus({ success: false, message: err instanceof Error ? err.message : String(err) });
@@ -365,7 +373,9 @@ export function ImageGenerationSettings() {
                     <Select
                         value={settings.requestMode}
                         onChange={(event) => updateSettings({
-                            requestMode: event.target.value as ImageGenerationSettingsType["requestMode"],
+                            requestMode: settings.provider === "novelai" && naiSettings.protocol === "openai-compatible"
+                                ? "server"
+                                : event.target.value as ImageGenerationSettingsType["requestMode"],
                         })}
                     >
                         <option value="server">服务端转发（推荐，可避免跨域报错）</option>
@@ -377,7 +387,38 @@ export function ImageGenerationSettings() {
                     /* --- NovelAI 配置面板 --- */
                     <>
                         <div className="flex flex-col gap-1">
-                            <label className="menu-desc ml-1">NovelAI API Token</label>
+                            <label className="menu-desc ml-1">代理协议</label>
+                            <Select
+                                value={naiSettings.protocol}
+                                onChange={(event) => {
+                                    const protocol = event.target.value as "native" | "openai-compatible";
+                                    updateNovelAi({ protocol });
+                                    setNaiModels(protocol === "native" ? NOVELAI_COMMON_MODELS : []);
+                                    if (protocol === "openai-compatible") updateSettings({ requestMode: "server" });
+                                    setNaiTokenStatus(null);
+                                }}
+                            >
+                                <option value="native">NovelAI 原生协议（官方 / 原生中转）</option>
+                                <option value="openai-compatible">OpenAI 兼容图片接口</option>
+                            </Select>
+                            <span className="menu-desc ml-1">根据第三方代理文档选择。OpenAI 兼容模式仅传递模型、提示词和尺寸；NAI 专属 Steps、CFG、采样器及 SMEA 参数不会生效，负面词会作为文本提示附加。</span>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                            <label className="menu-desc ml-1">API Base URL</label>
+                            <Input
+                                value={naiSettings.baseUrl}
+                                onChange={(event) => {
+                                    updateNovelAi({ baseUrl: event.target.value });
+                                    setNaiTokenStatus(null);
+                                }}
+                                placeholder="https://image.novelai.net"
+                            />
+                            <span className="menu-desc ml-1">官方默认地址为 https://image.novelai.net；使用代理时填写代理提供的 API 根地址，不要填写完整生成路径。</span>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                            <label className="menu-desc ml-1">API Key / Token</label>
                             <Input
                                 type="password"
                                 value={naiSettings.apiKey}
@@ -387,7 +428,7 @@ export function ImageGenerationSettings() {
                                 }}
                                 placeholder="pst-..."
                             />
-                            <span className="menu-desc ml-1">可在 NovelAI 官网 Account 页面获取 Persistent API Token。</span>
+                            <span className="menu-desc ml-1">填写官方 Persistent API Token，或第三方代理平台分配的密钥。OpenAI 兼容模式下使用代理商提供的模型名称。</span>
                             {naiTokenStatus && (
                                 <div role={naiTokenStatus.success ? "status" : "alert"} className="mt-2">
                                     <Alert variant={naiTokenStatus.success ? "success" : "danger"}>
@@ -459,7 +500,7 @@ export function ImageGenerationSettings() {
                                         type="text"
                                         value={naiSettings.activePreset.model}
                                         onChange={(event) => updateActivePreset({ model: event.target.value })}
-                                        placeholder="nai-diffusion-4-curated-preview"
+                                        placeholder={naiSettings.protocol === "native" ? "nai-diffusion-4-curated-preview" : "填写代理商提供的模型 ID"}
                                         className={naiModels.length > 0 ? "w-full pr-9" : "w-full"}
                                     />
                                     {naiModels.length > 0 && (
@@ -481,15 +522,17 @@ export function ImageGenerationSettings() {
                                         </>
                                     )}
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={fetchNaiModels}
-                                    disabled={isFetchingNaiModels}
-                                    className="ui-btn ui-btn-soft-action min-h-11 shrink-0"
-                                >
-                                    <RefreshCw size={16} className={isFetchingNaiModels ? "animate-spin" : ""} />
-                                    {isFetchingNaiModels ? "验证中" : "验证 Token"}
-                                </button>
+                                {naiSettings.protocol === "native" && (
+                                    <button
+                                        type="button"
+                                        onClick={fetchNaiModels}
+                                        disabled={isFetchingNaiModels}
+                                        className="ui-btn ui-btn-soft-action min-h-11 shrink-0"
+                                    >
+                                        <RefreshCw size={16} className={isFetchingNaiModels ? "animate-spin" : ""} />
+                                        {isFetchingNaiModels ? "处理中" : (naiSettings.baseUrl.trim().replace(/\/+$/, "") === "https://image.novelai.net" ? "验证 Token" : "加载模型")}
+                                    </button>
+                                )}
                             </div>
                             <span className="menu-desc ml-1 opacity-70">模型下拉列表内置于应用；“验证 Token”只检查凭证，不会发起生图。</span>
                         </div>
@@ -570,7 +613,7 @@ export function ImageGenerationSettings() {
                                 rows={3}
                             />
                             <span className="menu-desc ml-1 opacity-70">
-                                会作为基础风格与角色聊天的画面描述组合发送。
+                                会与聊天画面描述组合发送。中文会自动通过当前角色绑定 API（未绑定时使用辅助翻译 API / 全局默认 API）转换成 NAI 英文标签。只描述环境或物件时，不会自动加入角色外貌，并会抑制人物正面照；明确写到角色/人物或角色名字时才加入固定外貌。
                             </span>
                         </div>
 
