@@ -624,7 +624,10 @@ Deno.serve(async (request: Request) => {
         service: "ai-phone-personal-push",
         version: 3,
         schemaVersion,
-        capabilities: schemaVersion >= 3 ? ["screen-chat-continuous"] : [],
+        capabilities: [
+          ...(schemaVersion >= 3 ? ["screen-chat-continuous"] : []),
+          ...(schemaVersion >= 4 ? ["android-shell-realtime"] : []),
+        ],
       });
     }
 
