@@ -298,6 +298,8 @@ create table if not exists public.push_shell_devices (
   created_at timestamptz not null default now(),
   last_seen_at timestamptz not null default now()
 );
+alter table public.push_shell_devices add column if not exists user_id text not null default 'owner';
+create index if not exists push_shell_devices_user_idx on public.push_shell_devices (user_id);
 create index if not exists push_shell_devices_user_idx on public.push_shell_devices (user_id);
 
 alter table public.push_server_config enable row level security;
