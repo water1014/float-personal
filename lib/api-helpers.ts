@@ -97,7 +97,7 @@ export function isNativeGoogleApi(config: ApiConfig): boolean {
 }
 
 export type SimpleLLMMessage = { role: string; content: string };
-export type SimpleLLMCallOptions = { temperature?: number; max_tokens?: number; signal?: AbortSignal; label?: string; allowReasoningFallback?: boolean };
+export type SimpleLLMCallOptions = { temperature?: number; max_tokens?: number; signal?: AbortSignal; label?: string; allowReasoningFallback?: boolean; reasoningEffort?: "none" | "low" | "medium" | "high" | "max" };
 export type SimpleLLMCallResult = { content: string | null; error?: string; finishReason?: string; wasTruncated?: boolean };
 export type SimpleLLMRequest = {
     url: string;
@@ -176,6 +176,10 @@ export function buildSimpleLLMRequest(
             messages,
             temperature,
             ...(max_tokens ? { max_tokens } : {}),
+            // OpenCode Go / DeepSeek V4 supports reasoning_effort="none".
+            // Lightweight utility calls (such as NAI prompt translation) should not
+            // spend their small output budget on hidden reasoning tokens.
+            ...(config.provider === "OpenCode Go" && options?.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
             ...(stream ? { stream: true } : {}),
         }),
         providerKind: "openai-compatible",
