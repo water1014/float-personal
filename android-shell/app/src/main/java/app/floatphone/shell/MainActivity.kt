@@ -413,10 +413,6 @@ class MainActivity : AppCompatActivity() {
             intent.removeExtra(EXTRA_SHOW_KEEPALIVE_GUIDE)
             webView.post { showKeepAliveGuideIfNeeded(force = true) }
         }
-        if (intent?.getBooleanExtra(EXTRA_SHOW_KEEPALIVE_GUIDE, false) == true) {
-            intent.removeExtra(EXTRA_SHOW_KEEPALIVE_GUIDE)
-            webView.post { showKeepAliveGuideIfNeeded(force = true) }
-        }
     }
 
     private fun navigateBackInsideFloat() {
