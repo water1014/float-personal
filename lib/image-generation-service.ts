@@ -798,7 +798,14 @@ export async function generateImageFromConfiguredApi(params: {
       characterId: params.characterId,
       signal: params.signal,
     });
-    const generationPreset = { ...activePreset, negativePrompt: translatedNegativePrompt };
+    // Scene-only prompts should not drift into the model's common portrait bias.
+    const antiPortraitTags = requestsCharacter
+      ? ""
+      : "portrait, headshot, selfie, front-facing portrait, centered face, face focus, person looking at viewer";
+    const generationPreset = {
+      ...activePreset,
+      negativePrompt: [translatedNegativePrompt, antiPortraitTags].filter(Boolean).join(", "),
+    };
 
     const naiBaseUrl = settings.novelai?.baseUrl?.trim() || "https://image.novelai.net";
     const naiProtocol = settings.novelai?.protocol === "openai-compatible" ? "openai-compatible" : "native";
