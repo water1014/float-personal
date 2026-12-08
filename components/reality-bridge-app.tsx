@@ -960,12 +960,19 @@ export function RealityBridgeApp({ onClose, onNotice }: {
               </div>
 
               <div className="rb-tiles">
-                <div className="rb-tile"><i>云端存储</i><b className={ready ? "ok" : "warn"}>{ready ? "已连接" : "未配置"}</b></div>
+                {isFloatAndroidShell() ? (
+                  <div className="rb-tile"><i>Android 本机桥</i><b className="ok">本地直连</b></div>
+                ) : (
+                  <div className="rb-tile"><i>云端存储</i><b className={ready ? "ok" : "warn"}>{ready ? "已连接" : "未配置"}</b></div>
+                )}
                 <div className="rb-tile"><i>今日收到</i><b>{feed.filter(entry => isToday(entry.receivedAt)).length} 条</b></div>
                 <div className="rb-tile"><i>联动启用</i><b>{rules.filter(rule => rule.enabled).length} / {rules.length}</b></div>
               </div>
-              {!ready ? (
+              {!ready && !isFloatAndroidShell() ? (
                 <p className="rb-hint" style={{ padding: "8px 4px 0" }}>请前往「设置 → 数据管理 → 云端备份」填写 Supabase 配置；现实桥与云端备份共用同一存储空间。</p>
+              ) : null}
+              {isFloatAndroidShell() ? (
+                <p className="rb-hint" style={{ padding: "8px 4px 0" }}>Android 本机能力通过 Float APK 原生接口运行，不依赖云端存储。屏幕、位置、使用情况等敏感权限会在需要时由 Android 单独授权；涉及点击、输入或修改数据的操作会先等待你的确认。</p>
               ) : null}
 
             </section>
