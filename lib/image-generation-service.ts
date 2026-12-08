@@ -776,7 +776,8 @@ export async function generateImageFromConfiguredApi(params: {
     const mentionsCharacter = Boolean(
       selectedCharacter?.name && description.toLocaleLowerCase().includes(selectedCharacter.name.toLocaleLowerCase()),
     );
-    const requestsCharacter = mentionsCharacter || explicitCharacterPattern.test(description);
+    const explicitlyExcludesPeople = /(?:无人|无人物|无角色|不要(?:出现)?(?:人|人物|角色)|不需要(?:人|人物|角色)|不出现(?:人|人物|角色)|没有(?:人|人物|角色)|no people|no person|without people)/i.test(description);
+    const requestsCharacter = !explicitlyExcludesPeople && (mentionsCharacter || explicitCharacterPattern.test(description));
     const positiveParts: string[] = [];
     // 场景描述放在最前面，优先保留用户指定的主体、环境、光线和构图。
     if (description) positiveParts.push(description);
