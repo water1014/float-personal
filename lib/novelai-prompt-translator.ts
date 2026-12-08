@@ -77,15 +77,29 @@ export async function translateNovelAiPrompt(
     source,
   ].join("\n");
 
-  const result = await simpleLLMCall(apiConfig, [
-    { role: "user", content: instruction },
-  ], {
-    temperature: 0.1,
-    max_tokens: 1200,
-    signal: options.signal,
-    label: "NovelAI 提示词英文化",
-  });
+  const controller = new AbortController();
+  const onOuterAbort = () => controller.abort();
+  if (options.signal?.aborted) controller.abort();
+  else options.signal?.addEventListener("abort", onOuterAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  let result: Awaited<ReturnType<typeof simpleLLMCall>>;
+  try {
+    result = await simpleLLMCall(apiConfig, [
+      { role: "user", content: instruction },
+    ], {
+      temperature: 0.1,
+      max_tokens: 1200,
+      signal: controller.signal,
+      label: "NovelAI 提示词英文化",
+    });
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onOuterAbort);
+  }
 
+  if (controller.signal.aborted && !options.signal?.aborted) {
+    throw new Error("NAI 提示词英文化超时（60 秒），图片尚未发送给 NAI，请检查翻译 API 后重试。");
+  }
   if (!result.content?.trim()) {
     throw new Error(result.error || "NAI 提示词翻译失败，请检查当前 API 后重试。");
   }
