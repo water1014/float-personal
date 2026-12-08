@@ -273,6 +273,7 @@ export async function connectPersonalPushCloud(): Promise<PersonalPushConnectOut
       ? reported
       : Math.min(Number.isSafeInteger(reported) ? reported : 2, PERSONAL_PUSH_SCHEMA_VERSION - 1),
   });
+  if (upToDate && isFloatAndroidShell()) await syncAndroidPersonalPushConfig();
   return {
     status: "connected",
     note: upToDate ? undefined : "云函数版本较旧：基础离线推送可用，屏幕速聊等新能力需重新部署升级（云端数据不受影响）。",
@@ -347,5 +348,6 @@ export async function deployPersonalPushCloud(accessToken: string): Promise<Pers
     healthError: health.ready ? undefined : health.error,
   };
   savePersonalPushState(state);
+  if (health.ready) await syncAndroidPersonalPushConfig();
   return state;
 }
