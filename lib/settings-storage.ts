@@ -714,7 +714,11 @@ function normalizeNovelAiPreset(preset: Partial<import("./settings-types").Novel
     return {
         id: typeof preset?.id === "string" && preset.id.trim() ? preset.id.trim() : `preset_nai_${Date.now()}_${index}`,
         name: typeof preset?.name === "string" && preset.name.trim() ? preset.name.trim() : `预设 ${index + 1}`,
-        model: normalizeNovelAiModel(preset?.model),
+        // Migrate only the untouched built-in default from the old V4 default to V4.5.
+        // Explicitly selected models and custom presets remain unchanged.
+        model: preset?.id === "preset_default_anime" && preset?.model === "nai-diffusion-4-curated-preview"
+            ? "nai-diffusion-4-5-curated"
+            : normalizeNovelAiModel(preset?.model),
         resolution: normalizeNovelAiResolution(preset?.resolution),
         steps: normalizeNovelAiSteps(preset?.steps),
         scale: normalizeNovelAiScale(preset?.scale),
