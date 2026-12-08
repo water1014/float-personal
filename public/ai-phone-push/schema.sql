@@ -395,6 +395,8 @@ create table if not exists public.push_shell_devices (
   created_at timestamptz not null default now(),
   last_seen_at timestamptz not null default now()
 );
+alter table public.push_shell_devices add column if not exists user_id text not null default 'owner';
+create index if not exists push_shell_devices_user_idx on public.push_shell_devices (user_id);
 alter table public.push_shell_devices enable row level security;
 revoke all on table public.push_shell_devices from public, anon, authenticated;
 grant select, insert, update, delete on table public.push_shell_devices to service_role;
