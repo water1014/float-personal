@@ -32,13 +32,12 @@ import java.util.UUID
 import kotlin.concurrent.thread
 
 /**
- * 推送前台服务：不依赖 Google 服务的自建长连接。
+ * 推送前台服务：连接用户自己的 Supabase Realtime。
  *
- * 原理：用 WebView 里已登录的站点 Cookie 调用站点接口拿到
- * Supabase 地址 / anon key / 当前用户 id，然后用 OkHttp WebSocket
- * 直连 Supabase Realtime，订阅个人频道 shellpush:<userId>。
- * 服务端（push-generate / 测试按钮）发离线消息时会向该频道广播一份，
- * 本服务收到即弹系统通知——App 被杀也能收（前台服务存活期间）。
+ * Float WebView 使用个人云 service_role 凭据向个人云网关注册本机设备；
+ * Native 只保存公开 anon/publishable key，并订阅 shellpush:owner。
+ * service_role 不进入原生持久化存储，也不会用于 WebSocket。
+ * App 退到后台或进程被系统回收后，送达能力仍取决于前台服务和 vivo 后台策略。
  */
 class PushService : Service() {
 
@@ -118,7 +117,6 @@ class PushService : Service() {
     private var stopped = false
     private var msgSeq = 2
     private var notifId = 100
-    private var shellSubRegistered = false
     @Volatile private var lastConfigError = "推送配置尚未获取"
     // Keep a short in-memory conversation preview so repeated messages from one
     // character update a single heads-up thread instead of flooding the shade.
