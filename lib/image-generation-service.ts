@@ -793,10 +793,12 @@ export async function generateImageFromConfiguredApi(params: {
     const fullPrompt = await translateNovelAiPrompt(rawPrompt, {
       characterId: params.characterId,
       signal: params.signal,
+      promptKind: "positive",
     });
     const translatedNegativePrompt = await translateNovelAiPrompt(activePreset.negativePrompt || "", {
       characterId: params.characterId,
       signal: params.signal,
+      promptKind: "negative",
     });
     // Scene-only prompts should not drift into the model's common portrait bias.
     const antiPortraitTags = requestsCharacter
