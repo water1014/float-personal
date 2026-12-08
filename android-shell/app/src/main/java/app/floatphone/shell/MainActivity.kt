@@ -447,9 +447,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensurePushService() {
-        // The local-first UI prototype deliberately does not start the hosted-site
-        // push channel until its API transport is migrated and configured.
-        if (BuildConfig.LOCAL_UI) return
+        // The native push transport is independent of the UI origin. Standalone
+        // local-UI APKs still use PUSH_SERVER_URL for device registration and
+        // Supabase Realtime, so they must start the same native receiver.
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
