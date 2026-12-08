@@ -290,6 +290,17 @@ as $function$
   returning true;
 $function$;
 
+-- Android shell devices are registered by the personal-cloud gateway.
+create table if not exists public.push_shell_devices (
+  device_id text primary key,
+  token_hash text not null,
+  user_id text not null default 'owner',
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+alter table public.push_shell_devices add column if not exists user_id text not null default 'owner';
+create index if not exists push_shell_devices_user_idx on public.push_shell_devices (user_id);
+
 alter table public.push_server_config enable row level security;
 alter table public.ai_phone_cloud_meta enable row level security;
 alter table public.push_subscriptions enable row level security;
