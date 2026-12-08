@@ -6,6 +6,7 @@ import JSZip from "jszip";
 import { getChatImageFromIndexedDB } from "./chat-asset-storage";
 import { storeMediaBlob } from "./media-cache-storage";
 import { throwIfAborted } from "./abort-utils";
+import { translateNovelAiPrompt } from "./novelai-prompt-translator";
 import {
   NOVELAI_COMMON_MODELS,
   getNovelAiResolution,
@@ -776,12 +777,23 @@ export async function generateImageFromConfiguredApi(params: {
     // 从历史图片打开「修改提示词」时，完整提示词里可能已经包含外貌字段，避免重复拼接。
     if (appearancePrompt && !description.includes(appearancePrompt)) positiveParts.push(appearancePrompt);
     if (description) positiveParts.push(description);
-    const fullPrompt = positiveParts.join(", ");
+    const rawPrompt = positiveParts.join(", ");
+    // NovelAI prompt encoding works best with English tags. Translate Chinese
+    // descriptions before sending, preserving scene-first composition.
+    const fullPrompt = await translateNovelAiPrompt(rawPrompt, {
+      characterId: params.characterId,
+      signal: params.signal,
+    });
+    const translatedNegativePrompt = await translateNovelAiPrompt(activePreset.negativePrompt || "", {
+      characterId: params.characterId,
+      signal: params.signal,
+    });
+    const generationPreset = { ...activePreset, negativePrompt: translatedNegativePrompt };
 
     const naiBaseUrl = settings.novelai?.baseUrl?.trim() || "https://image.novelai.net";
     const naiProtocol = settings.novelai?.protocol === "openai-compatible" ? "openai-compatible" : "native";
     const data = settings.requestMode === "direct" && naiProtocol === "native"
-      ? await generateNovelAiDirect({ apiKey: naiApiKey, baseUrl: naiBaseUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal })
+      ? await generateNovelAiDirect({ apiKey: naiApiKey, baseUrl: naiBaseUrl, preset: generationPreset, prompt: fullPrompt, signal: params.signal })
       : await generateNovelAiViaServer({ apiKey: naiApiKey, baseUrl: naiBaseUrl, protocol: naiProtocol, preset: activePreset, prompt: fullPrompt, signal: params.signal });
 
     throwIfAborted(params.signal);
