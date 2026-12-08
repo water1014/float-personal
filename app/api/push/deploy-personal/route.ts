@@ -68,7 +68,7 @@ async function assertDedicatedProject(params: {
           join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'public' and c.relkind in ('r', 'p')
             and c.relname <> all (array[
-              'push_server_config', 'push_subscriptions', 'push_jobs', 'push_outbox',
+              'push_server_config', 'push_subscriptions', 'push_shell_devices', 'push_jobs', 'push_outbox',
               'push_shortcut_commands', 'push_bridge_config', 'push_bridge_snapshots',
               'push_screen_sessions', 'push_screen_threads'
             ])
