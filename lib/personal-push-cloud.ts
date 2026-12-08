@@ -207,6 +207,7 @@ async function waitForPersonalPushHealth(
       && data?.ok === true
       && Number(data.schemaVersion) >= PERSONAL_PUSH_SCHEMA_VERSION
       && data.capabilities?.includes("screen-chat-continuous")
+      && data.capabilities?.includes("android-shell-realtime")
     ) return { ready: true };
     if (health?.ok && data?.ok === true) {
       lastError = "个人云版本较旧，请重新部署后再启用屏幕速聊。";
@@ -260,7 +261,10 @@ export async function connectPersonalPushCloud(): Promise<PersonalPushConnectOut
 
   const reported = Number(data.schemaVersion);
   const upToDate = reported >= PERSONAL_PUSH_SCHEMA_VERSION
-    && Boolean(data.capabilities?.includes("screen-chat-continuous"));
+    && Boolean(
+      data.capabilities?.includes("screen-chat-continuous")
+      && data.capabilities?.includes("android-shell-realtime"),
+    );
   savePersonalPushState({
     enabled: true,
     projectRef,
@@ -276,7 +280,7 @@ export async function connectPersonalPushCloud(): Promise<PersonalPushConnectOut
   if (upToDate && isFloatAndroidShell()) await syncAndroidPersonalPushConfig();
   return {
     status: "connected",
-    note: upToDate ? undefined : "云函数版本较旧：基础离线推送可用，屏幕速聊等新能力需重新部署升级（云端数据不受影响）。",
+    note: upToDate ? undefined : "个人云函数版本较旧：请重新部署个人离线推送云，才能启用 Android 原生推送和屏幕速聊（云端数据不受影响）。",
   };
 }
 
