@@ -487,6 +487,66 @@ Deno.serve(async (request: Request) => {
     return json({ ok: false, error: "个人云 service_role 密钥无效，或不属于当前 Supabase 项目。" }, 401);
   }
 
+  // Float Android 原生长连接设备注册。设备与离线任务统一归属个人云 owner，
+  // 不使用站点账号 ID，也不把 service_role 密钥交给 Realtime 客户端。
+  if (action === "shell-config" && request.method === "GET") {
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || Deno.env.get("SUPABASE_PUBLISHABLE_KEY") || "";
+    if (!anonKey) return json({ ok: false, error: "个人云 anon key 未注入 Edge Function。" }, 503);
+    return json({ ok: true, supabaseUrl, anonKey, userId: OWNER_ID });
+  }
+
+  if (action === "shell-register" && request.method === "POST") {
+    const body = await request.json().catch(() => ({})) as { deviceId?: unknown; token?: unknown };
+    const deviceId = cleanText(body.deviceId, 36);
+    const token = cleanText(body.token, 100);
+    if (!/^[a-f0-9-]{36}$/i.test(deviceId) || !/^[A-Za-z0-9_-]{40,100}$/.test(token)) {
+      return json({ ok: false, error: "invalid_device_credentials" }, 400);
+    }
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(token)));
+    const tokenHash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+    const existing = await readJson<Array<{ token_hash: string; user_id: string }>>(await rest(
+      `push_shell_devices?device_id=eq.${encodeURIComponent(deviceId)}&select=token_hash,user_id&limit=1`,
+    ));
+    if (existing[0] && existing[0].token_hash !== tokenHash) {
+      return json({ ok: false, error: "device_auth_failed" }, 401);
+    }
+    if (!existing[0]) {
+      const inserted = await rest("push_shell_devices", {
+        method: "POST",
+        headers: { Prefer: "resolution=ignore-duplicates" },
+        body: JSON.stringify([{
+          device_id: deviceId,
+          token_hash: tokenHash,
+          user_id: OWNER_ID,
+          last_seen_at: new Date().toISOString(),
+        }]),
+      });
+      if (!inserted.ok) throw new Error("设备注册表写入失败。");
+      const confirmed = await readJson<Array<{ token_hash: string }>>(await rest(
+        `push_shell_devices?device_id=eq.${encodeURIComponent(deviceId)}&select=token_hash&limit=1`,
+      ));
+      if (confirmed[0]?.token_hash !== tokenHash) return json({ ok: false, error: "device_auth_failed" }, 401);
+    } else {
+      await readJson(await rest(
+        `push_shell_devices?device_id=eq.${encodeURIComponent(deviceId)}`,
+        { method: "PATCH", body: JSON.stringify({ last_seen_at: new Date().toISOString() }) },
+      ));
+    }
+    await readJson(await rest("push_subscriptions?on_conflict=endpoint", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify([{
+        endpoint: `shell:${deviceId}`,
+        user_id: OWNER_ID,
+        p256dh: "shell",
+        auth: "shell",
+        user_agent: cleanText(request.headers.get("user-agent"), 300) || "FloatShell Android",
+        fail_count: 0,
+      }]),
+    }));
+    return json({ ok: true, deviceId, userId: OWNER_ID });
+  }
+
   // 向本项目 owner 的全部订阅推送「运行快捷指令」通知，点开即 run 入口。
   const deliverShortcutCommandRow = async (command: ShortcutCommandRow) => {
     if (command.notified_at) return { delivered: true, push: undefined as { sent: number; total: number; error?: string } | undefined };
@@ -562,9 +622,12 @@ Deno.serve(async (request: Request) => {
       return json({
         ok: true,
         service: "ai-phone-personal-push",
-        version: 2,
+        version: 3,
         schemaVersion,
-        capabilities: schemaVersion >= 3 ? ["screen-chat-continuous"] : [],
+        capabilities: [
+          ...(schemaVersion >= 3 ? ["screen-chat-continuous"] : []),
+          ...(schemaVersion >= 4 ? ["android-shell-realtime"] : []),
+        ],
       });
     }
 
@@ -1029,7 +1092,9 @@ $CRON$)`);
       });
       let sent = 0;
       const errors: string[] = [];
-      for (const subscription of subscriptions) {
+      const webSubscriptions = subscriptions.filter(subscription => !subscription.endpoint.startsWith("shell:"));
+      const shellSubscriptions = subscriptions.filter(subscription => subscription.endpoint.startsWith("shell:"));
+      for (const subscription of webSubscriptions) {
         try {
           const status = await sendWebPushRaw(subscription, payload, {
             publicKey: config.vapid_public_key,
@@ -1043,6 +1108,30 @@ $CRON$)`);
           } else {
             sent += 1;
           }
+        } catch (error) {
+          errors.push(error instanceof Error ? error.message : String(error));
+        }
+      }
+      if (shellSubscriptions.length > 0) {
+        try {
+          const realtime = await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
+            method: "POST",
+            headers: restHeaders,
+            body: JSON.stringify({
+              messages: [{
+                topic: `shellpush:${OWNER_ID}`,
+                event: "notify",
+                payload: {
+                  title: "小手机",
+                  body: "个人 Supabase Realtime 测试通知已送达。",
+                  url: "/",
+                },
+              }],
+            }),
+          });
+          await realtime.text().catch(() => undefined);
+          if (realtime.ok) sent += shellSubscriptions.length;
+          else errors.push(`Realtime HTTP ${realtime.status}`);
         } catch (error) {
           errors.push(error instanceof Error ? error.message : String(error));
         }
