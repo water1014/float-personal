@@ -55,14 +55,34 @@ function cleanTranslatedPrompt(value: string): string {
     .trim();
 }
 
-function buildTranslationInstruction(source: string, strictRetry: boolean): string {
+function buildTranslationInstruction(
+  source: string,
+  strictRetry: boolean,
+  promptKind: "positive" | "negative",
+): string {
+  const common = [
+    "Output only comma-separated English NovelAI tags. No explanations, headings, markdown, or quotes.",
+    "Preserve existing English tags, tag order, weighting syntax such as (tag:1.2), braces, brackets, and emphasis markers.",
+    "Translate every Chinese, Japanese, and Korean word. The final output must contain zero CJK characters.",
+    "Do not invent details or silently remove meaningful tags.",
+  ];
+  const task = promptKind === "negative"
+    ? [
+        "Translate this NEGATIVE / undesired-content prompt for NovelAI.",
+        "Keep every item as something to exclude or avoid. Do not turn negative tags into desired positive content.",
+        "Keep concise tag fragments rather than rewriting them as a descriptive scene.",
+      ]
+    : [
+        "Translate this POSITIVE image prompt into NovelAI-compatible English tags.",
+        "Preserve subjects, actions, objects, environment, lighting, colors, camera angle, framing, and spatial relationships.",
+        "Keep the user's intended composition. Do not add people, portraits, props, or styles that are not stated.",
+      ];
   return [
     strictRetry
-      ? "Translate this image prompt into complete English-only NovelAI tags."
-      : "Translate this image prompt into NovelAI-compatible English tags.",
-    "Output only comma-separated English visual tags. No explanations, headings, markdown, or quotes.",
-    "Preserve every stated detail, existing English tag, spatial relationship, composition, lighting, and color. Do not invent details.",
-    "Translate every Chinese, Japanese, and Korean word. Final output must contain zero CJK characters.",
+      ? "Retry the translation carefully and return a complete, English-only result."
+      : task[0],
+    ...task.slice(1),
+    ...common,
     "SOURCE:",
     source,
   ].join("\n");
@@ -100,7 +120,7 @@ export async function translateNovelAiPrompt(
         attempts += 1;
         try {
           const result = await simpleLLMCall(apiConfig, [
-            { role: "user", content: buildTranslationInstruction(source, retry > 0) },
+            { role: "user", content: buildTranslationInstruction(source, retry > 0, options.promptKind === "negative" ? "negative" : "positive") },
           ], {
             temperature: 0,
             // OpenCode Go DeepSeek models default to spending the output budget on reasoning.
