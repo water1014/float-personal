@@ -1,3 +1,4 @@
+import { getFloatPushServerUrl } from "@/lib/android-device";
 import type { ChatMessage, ChatSession } from "./chat-storage";
 import {
   createOrGetSession,
@@ -504,7 +505,9 @@ export async function deployWeixinCloudFunction(accessToken: string): Promise<vo
   // 走 /api/weixin 代理是同一类问题。token 仅透传，服务端不存储不记录。
   let res: Response;
   try {
-    res = await fetch("/api/weixin/deploy-function", {
+    const serverBase = getFloatPushServerUrl();
+    const endpoint = serverBase ? `${serverBase}/api/weixin/deploy-function` : "/api/weixin/deploy-function";
+    res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ref, token, code }),
