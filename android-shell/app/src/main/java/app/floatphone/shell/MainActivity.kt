@@ -374,6 +374,14 @@ class MainActivity : AppCompatActivity() {
         // OnBackInvokedDispatcher overlay priority. This is intentionally above
         // WebView/default Activity handling so vivo's left-edge swipe cannot
         // finish the Activity before Float gets a chance to navigate.
+        // Keep both back dispatch paths active. Some OEM gesture implementations
+        // deliver predictive edge-back through OnBackInvokedDispatcher, while
+        // others still route the completed gesture through AndroidX's
+        // OnBackPressedDispatcher. Registering both prevents the Activity's
+        // default finish behavior from becoming the OEM fallback.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = navigateBackInsideFloat()
+        })
         if (Build.VERSION.SDK_INT >= 33) {
             val callback = OnBackInvokedCallback { navigateBackInsideFloat() }
             nativeBackCallback = callback
@@ -381,10 +389,6 @@ class MainActivity : AppCompatActivity() {
                 OnBackInvokedDispatcher.PRIORITY_OVERLAY,
                 callback
             )
-        } else {
-            onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() = navigateBackInsideFloat()
-            })
         }
 
         webView.loadUrl(consumeOpenUrl(intent) ?: startUrl)
