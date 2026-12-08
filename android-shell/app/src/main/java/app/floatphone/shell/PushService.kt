@@ -155,7 +155,7 @@ class PushService : Service() {
             updateKeepAlive("已连接，等待角色消息")
             val closedNormally = runSocket(config)
             if (stopped) break
-            updateKeepAlive("连接断开，重连中…")
+            updateKeepAlive("$lastConfigError，重连中…")
             sleepSec(if (closedNormally) 3 else backoffSec)
             backoffSec = (backoffSec * 2).coerceAtMost(120)
             if (closedNormally) backoffSec = 5
