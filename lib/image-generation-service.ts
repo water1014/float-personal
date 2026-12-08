@@ -815,6 +815,13 @@ export async function generateImageFromConfiguredApi(params: {
       negativePrompt: [translatedNegativePrompt, antiPortraitTags].filter(Boolean).join(", "),
     };
 
+    // Final safety gate: never send CJK text to NovelAI, even if a future
+    // prompt source or preset bypasses the translator.
+    const containsCjk = /[\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\u3040-\\u30ff\\uac00-\\ud7af]/;
+    if (containsCjk.test(fullPrompt) || containsCjk.test(generationPreset.negativePrompt)) {
+      throw new Error("NAI 提示词英文化校验未通过：正向或负向提示词仍含有中日韩文字，图片尚未发送给 NAI。请检查翻译 API 后重试。");
+    }
+
     const naiBaseUrl = settings.novelai?.baseUrl?.trim() || "https://image.novelai.net";
     const naiProtocol = settings.novelai?.protocol === "openai-compatible" ? "openai-compatible" : "native";
     const data = settings.requestMode === "direct" && naiProtocol === "native"
