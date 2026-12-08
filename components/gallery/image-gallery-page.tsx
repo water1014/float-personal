@@ -257,7 +257,7 @@ export function ImageGalleryPage() {
           key={item.id}
           type="button"
           onClick={() => openItem(item)}
-          className="relative aspect-square overflow-hidden bg-[var(--c-input)] text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--c-text)]"
+          className="relative aspect-square overflow-hidden rounded-[4px] bg-[var(--c-input)] text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--c-text)]"
           aria-label={selectionMode ? `选择${item.fileName || "照片"}` : `查看${item.fileName || "照片"}`}
         >
           {urls[item.id]
@@ -287,9 +287,9 @@ export function ImageGalleryPage() {
             </div>
           </div>
           <div className="px-3 pb-8">
-            <div className="flex min-h-[42vh] items-center justify-center overflow-hidden rounded-b-2xl bg-black/5">
+            <div className="flex min-h-[44vh] items-center justify-center overflow-hidden rounded-[26px] bg-[#090909] shadow-inner">
               {urls[selected.id]
-                ? <img src={urls[selected.id]} alt={selected.fileName || "相册图片"} className="max-h-[58vh] w-full object-contain" />
+                ? <img src={urls[selected.id]} alt={selected.fileName || "相册图片"} className="max-h-[62vh] w-full object-contain" />
                 : <ImageIcon size={32} className="opacity-35" />}
             </div>
             <div className="flex items-center justify-between px-1 pb-2 pt-5">
@@ -331,9 +331,9 @@ export function ImageGalleryPage() {
           <div className="shrink-0 px-4 pb-3 pt-3">
             <div className="flex items-end justify-between">
               <div>
-                <p className="text-[11px] font-medium tracking-[0.16em] opacity-45">FLOAT · LIBRARY</p>
-                <h1 className="mt-1 text-[32px] font-semibold leading-none tracking-tight">{tab === "albums" ? "相簿" : tab === "search" ? "搜索" : "照片"}</h1>
-                <p className="mt-2 text-xs opacity-50">{items.length} 张照片与影像</p>
+                <p className="text-[11px] font-medium tracking-[0.12em] opacity-40">{new Date().getFullYear()} 年</p>
+                <h1 className="mt-1 text-[34px] font-bold leading-none tracking-[-0.045em]">{tab === "albums" ? "相簿" : tab === "search" ? "搜索" : "照片"}</h1>
+                <p className="mt-2 text-xs opacity-50">共 {items.length} 张照片与影像</p>
               </div>
               <button type="button" onClick={() => { setSelectionMode(value => !value); setSelectedIds([]); }} className="rounded-full border border-[var(--c-panel-border)] px-3 py-2 text-xs font-medium">
                 {selectionMode ? "完成" : "选择"}
@@ -360,14 +360,24 @@ export function ImageGalleryPage() {
               <div className="grid grid-cols-2 gap-3 pt-2">
                 {albums.map(album => {
                   const Icon = album.icon;
-                  const cover = items.find(item => item.source === album.id);
+                  const covers = items.filter(item => item.source === album.id).slice(0, 4);
                   return (
-                    <button key={album.id} type="button" onClick={() => { setFilter(album.id); setTab("photos"); }} className="overflow-hidden rounded-2xl border border-[var(--c-panel-border)] bg-[var(--c-panel)] text-left">
-                      <div className="relative aspect-[1.45] bg-[var(--c-input)]">
-                        {cover && urls[cover.id] ? <img src={urls[cover.id]} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center opacity-35"><Icon size={28} /></div>}
-                        <span className="absolute bottom-2 right-2 rounded-full bg-black/45 px-2 py-1 text-[10px] text-white">{album.count}</span>
+                    <button key={album.id} type="button" onClick={() => { setFilter(album.id); setTab("photos"); }} className="group overflow-hidden rounded-[22px] border border-[var(--c-panel-border)] bg-[var(--c-panel)] text-left transition-transform active:scale-[0.985]">
+                      <div className="relative aspect-[1.42] overflow-hidden bg-[var(--c-input)] p-[2px]">
+                        {covers.length ? (
+                          <div className="grid h-full grid-cols-2 grid-rows-2 gap-[2px] overflow-hidden rounded-[17px]">
+                            {covers.map((cover, index) => (
+                              <div key={cover.id} className={covers.length === 1 ? "col-span-2 row-span-2" : "min-h-0 min-w-0 overflow-hidden"}>
+                                {urls[cover.id] ? <img src={urls[cover.id]} alt="" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" /> : <div className="h-full w-full bg-[var(--c-input)]" />}
+                              </div>
+                            ))}
+                            {covers.length === 2 && <div className="bg-[var(--c-input)]" />}
+                            {covers.length === 3 && <div className="flex items-center justify-center bg-[var(--c-input)] text-xs opacity-35"><Icon size={18} /></div>}
+                          </div>
+                        ) : <div className="flex h-full items-center justify-center opacity-35"><Icon size={28} /></div>}
+                        <span className="absolute bottom-2 right-2 rounded-full border border-white/15 bg-black/55 px-2.5 py-1 text-[10px] font-medium text-white backdrop-blur-md">{album.count}</span>
                       </div>
-                      <div className="p-3"><p className="text-sm font-semibold">{album.title}</p><p className="mt-1 text-[11px] opacity-45">{album.subtitle}</p></div>
+                      <div className="px-3 pb-3 pt-2.5"><p className="text-sm font-semibold tracking-tight">{album.title}</p><p className="mt-1 text-[11px] opacity-45">{album.subtitle}</p></div>
                     </button>
                   );
                 })}
