@@ -231,7 +231,59 @@ async function handlePost(request: Request) {
       );
     }
 
-    return NextResponse.json({ ok: true });
+    // SQL 请求返回成功不代表 pg_cron 一定可用。离线任务完全依赖这个扫描器，
+    // 因此部署结束前必须从数据库反查任务存在且 active，不能把“写入 SQL 成功”
+    // 当成“离线推送已经可运行”。
+    const cronCheck = await fetch(`https://api.supabase.com/v1/projects/${projectRef}/database/query`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        query: `select jobname, schedule, active
+          from cron.job
+          where jobname = 'ai-phone-personal-push-jobs-scan'`,
+        read_only: true,
+      }),
+    });
+    if (!cronCheck.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          step: "验证离线推送定时任务失败",
+          error: await upstreamMessage(cronCheck),
+        },
+        { status: cronCheck.status },
+      );
+    }
+    const cronRows = await cronCheck.json().catch(() => null) as Array<{
+      jobname?: unknown;
+      active?: unknown;
+      schedule?: unknown;
+    }> | null;
+    const cronJob = Array.isArray(cronRows)
+      ? cronRows.find(row => row.jobname === "ai-phone-personal-push-jobs-scan")
+      : undefined;
+    if (!cronJob || cronJob.active !== true) {
+      return NextResponse.json(
+        {
+          ok: false,
+          step: "验证离线推送定时任务失败",
+          error: "数据库结构已写入，但 pg_cron 扫描任务不存在或未启用。请检查 Supabase 项目的 pg_cron / pg_net 扩展状态。",
+        },
+        { status: 502 },
+      );
+    }
+
+    return NextResponse.json({
+      ok: true,
+      verified: {
+        cronJob: String(cronJob.jobname),
+        schedule: String(cronJob.schedule || ""),
+        active: true,
+      },
+    });
   } catch {
     return NextResponse.json({ ok: false, error: "暂时无法连接 Supabase 管理接口。" }, { status: 502 });
   }
