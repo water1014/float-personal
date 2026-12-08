@@ -112,7 +112,11 @@ export async function translateNovelAiPrompt(
             temperature: 0,
             max_tokens: 1800,
             signal: controller.signal,
-            label: `NovelAI 提示词英文化（备用线路 ${apiConfigs.indexOf(apiConfig) + 1}，第 ${retry + 1} 次）`,
+            // Reasoning models may put Chinese internal reasoning in reasoning_content
+            // while leaving the user-facing translation in message.content empty.
+            // Never mistake that internal reasoning for the translated prompt.
+            allowReasoningFallback: false,
+            label: `NovelAI 提示词英文化（${apiConfig.provider} / ${apiConfig.defaultModel}，备用线路 ${apiConfigs.indexOf(apiConfig) + 1}，第 ${retry + 1} 次）`,
           });
           const translated = cleanTranslatedPrompt(result.content || "");
           if (translated && !CJK_RE.test(translated)) {
@@ -142,5 +146,6 @@ export async function translateNovelAiPrompt(
   if (controller.signal.aborted) {
     throw new Error(`NAI ${kindLabel}英文化超时（90 秒），图片尚未发送给 NAI，请检查文本 API 后重试。`);
   }
-  throw new Error(`NAI ${kindLabel}英文化失败：已尝试 ${attempts} 次（角色绑定、辅助翻译及全局备用线路）。最后错误：${lastError || "翻译结果为空或仍含中日韩文字"}。原始中文提示词未发送给 NAI。`);
+  const routeSummary = apiConfigs.map(config => `${config.provider}/${config.defaultModel}`).join("、");
+  throw new Error(`NAI ${kindLabel}英文化失败：已尝试 ${attempts} 次。已尝试线路：${routeSummary || "无可用线路"}。最后错误：${lastError || "翻译结果为空或仍含中日韩文字"}。原始提示词未发送给 NAI。`);
 }
