@@ -622,7 +622,7 @@ Deno.serve(async (request: Request) => {
       return json({
         ok: true,
         service: "ai-phone-personal-push",
-        version: 2,
+        version: 3,
         schemaVersion,
         capabilities: schemaVersion >= 3 ? ["screen-chat-continuous"] : [],
       });
