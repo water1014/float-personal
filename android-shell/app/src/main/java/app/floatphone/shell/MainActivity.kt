@@ -723,12 +723,18 @@ class MainActivity : AppCompatActivity() {
         fun getPushServerUrl(): String = BuildConfig.PUSH_SERVER_URL
         /** Connect the native receiver to the user's own Supabase project. */
         @JavascriptInterface
-        fun configurePersonalPush(supabaseUrl: String, anonKey: String, serviceKey: String, userId: String): Boolean =
-            PushService.configurePersonalPush(this@MainActivity, supabaseUrl, anonKey, serviceKey, userId)
+        fun configurePersonalPush(supabaseUrl: String, anonKey: String, serviceKey: String, userId: String): Boolean {
+            val page = runCatching { Uri.parse(webView.url ?: "") }.getOrNull() ?: return false
+            if (!isSiteOrigin(page)) return false
+            return PushService.configurePersonalPush(this@MainActivity, supabaseUrl, anonKey, serviceKey, userId)
+        }
 
         @JavascriptInterface
-        fun clearPersonalPushConfig(): Boolean =
-            PushService.clearPersonalPushConfig(this@MainActivity)
+        fun clearPersonalPushConfig(): Boolean {
+            val page = runCatching { Uri.parse(webView.url ?: "") }.getOrNull() ?: return false
+            if (!isSiteOrigin(page)) return false
+            return PushService.clearPersonalPushConfig(this@MainActivity)
+        }
 
 
         @JavascriptInterface
