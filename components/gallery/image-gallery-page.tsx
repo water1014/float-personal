@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  Album, ArrowLeft, Check, Copy, Grid2X2, Image as ImageIcon, Images,
+  Album, ArrowLeft, Check, Copy, Download, Grid2X2, Image as ImageIcon, Images,
   MessageCircle, Search, Sparkles, Trash2, UserRound, X,
 } from "lucide-react";
 import { loadMediaBlob, isMediaStoreRef } from "@/lib/media-cache-storage";
@@ -50,6 +50,7 @@ export function ImageGalleryPage() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [promptDraft, setPromptDraft] = useState("");
+  const [noteDraft, setNoteDraft] = useState("");
   const [regenerating, setRegenerating] = useState(false);
   const [generationError, setGenerationError] = useState("");
   const [rewriteInstruction, setRewriteInstruction] = useState("");
@@ -116,10 +117,57 @@ export function ImageGalleryPage() {
     }
     setSelected(item);
     setPromptDraft(item.prompt || "");
+    setNoteDraft(item.note || "");
     setAiPromptSuggestion("");
     setRewriteInstruction("");
     setRewriteError("");
     setGenerationError("");
+  };
+
+  const saveNote = () => {
+    if (!selected) return;
+    updateImageGalleryItem(selected.id, { note: noteDraft });
+    setSelected({ ...selected, note: noteDraft });
+    refresh();
+  };
+
+  const downloadSelected = async () => {
+    if (!selected) return;
+    const fallbackName = selected.fileName || `float-photo-${selected.id}`;
+    const safeName = fallbackName.replace(/[\\/:*?"<>|]+/g, "_").trim() || "float-photo";
+    try {
+      let blob: Blob | null = null;
+      if (isMediaStoreRef(selected.mediaRef)) {
+        const media = await loadMediaBlob(selected.mediaRef);
+        blob = media?.blob || null;
+      } else {
+        const response = await fetch(selected.mediaRef);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        blob = await response.blob();
+      }
+      if (!blob) throw new Error("图片原文件暂时无法读取");
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = safeName.includes(".") ? safeName : `${safeName}.${(blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg")}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch {
+      if (!isMediaStoreRef(selected.mediaRef)) {
+        const anchor = document.createElement("a");
+        anchor.href = selected.mediaRef;
+        anchor.download = safeName;
+        anchor.target = "_blank";
+        anchor.rel = "noopener noreferrer";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } else {
+        setGenerationError("原图下载失败，请确认图片仍保存在本机缓存中。");
+      }
+    }
   };
 
   const savePrompt = () => {
@@ -233,7 +281,10 @@ export function ImageGalleryPage() {
           <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--c-panel-border)] bg-[var(--c-page-body-bg)]/85 px-4 py-3 backdrop-blur-xl">
             <button type="button" onClick={() => setSelected(null)} className="flex items-center gap-1 text-sm opacity-80"><ArrowLeft size={18} />返回</button>
             <span className="text-xs opacity-55">{sourceLabel(selected.source)} · {new Date(selected.createdAt).toLocaleDateString("zh-CN")}</span>
-            <button type="button" onClick={removeSelected} className="rounded-full p-2 opacity-70" aria-label="删除照片"><Trash2 size={17} /></button>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={downloadSelected} className="rounded-full p-2 opacity-75" aria-label="下载原图"><Download size={17} /></button>
+              <button type="button" onClick={removeSelected} className="rounded-full p-2 opacity-70" aria-label="删除照片"><Trash2 size={17} /></button>
+            </div>
           </div>
           <div className="px-3 pb-8">
             <div className="flex min-h-[42vh] items-center justify-center overflow-hidden rounded-b-2xl bg-black/5">
@@ -243,7 +294,15 @@ export function ImageGalleryPage() {
             </div>
             <div className="flex items-center justify-between px-1 pb-2 pt-5">
               <div><p className="text-base font-semibold">{selected.characterName || selected.fileName || "照片详情"}</p><p className="mt-1 text-xs opacity-50">{new Date(selected.createdAt).toLocaleString("zh-CN")}</p></div>
-              <button type="button" onClick={copyPrompt} className="flex items-center gap-1 rounded-full border border-[var(--c-panel-border)] px-3 py-2 text-xs"><Copy size={13} />复制提示词</button>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={downloadSelected} className="flex items-center gap-1 rounded-full border border-[var(--c-panel-border)] px-3 py-2 text-xs"><Download size={13} />下载原图</button>
+                <button type="button" onClick={copyPrompt} className="flex items-center gap-1 rounded-full border border-[var(--c-panel-border)] px-3 py-2 text-xs"><Copy size={13} />复制提示词</button>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-col gap-2 rounded-2xl border border-[var(--c-panel-border)] bg-[var(--c-panel)] p-3">
+              <div className="flex items-center justify-between"><label className="text-sm font-semibold">{selected.source === "character-sent" ? "角色备注" : "照片备注"}</label><span className="text-[10px] opacity-45">仅保存在本机</span></div>
+              <textarea value={noteDraft} onChange={event => setNoteDraft(event.target.value)} placeholder={selected.source === "character-sent" ? "给这张角色发来的照片写点备注……" : "记录这张照片的内容、灵感或说明……"} className="min-h-20 w-full resize-y rounded-xl border border-[var(--c-input-border)] bg-[var(--c-input)] p-3 text-xs text-[var(--c-text)] outline-none" />
+              <button type="button" className="ui-btn ui-btn-outline w-full" onClick={saveNote}>保存备注</button>
             </div>
             <div className="mt-4 flex flex-col gap-2 rounded-2xl border border-[var(--c-panel-border)] bg-[var(--c-panel)] p-3">
               <div className="flex items-center justify-between"><label className="text-sm font-semibold">图片提示词</label><span className="text-[10px] opacity-45">可编辑</span></div>
