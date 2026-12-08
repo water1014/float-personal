@@ -767,16 +767,25 @@ export async function generateImageFromConfiguredApi(params: {
       : [DEFAULT_NOVELAI_PRESET];
     const activePreset = presets.find(p => p.id === settings.novelai?.activePresetId) || presets[0];
 
-    const positiveParts: string[] = [];
-    if (activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
-    // 固定外貌从角色档案读取；只在当前请求明确携带 characterId 时注入，避免不同角色串图。
+    // 角色外貌不能无条件注入每一张图，否则用户只描述房间/物件时也会被强行生成人物正面照。
     const selectedCharacter = params.characterId
       ? loadCharacters().find(character => character.id === params.characterId)
       : undefined;
     const appearancePrompt = selectedCharacter?.appearancePrompt?.trim();
-    // 从历史图片打开「修改提示词」时，完整提示词里可能已经包含外貌字段，避免重复拼接。
-    if (appearancePrompt && !description.includes(appearancePrompt)) positiveParts.push(appearancePrompt);
+    const explicitCharacterPattern = /(?:人物|角色|女孩|少女|女生|女人|男孩|少年|男生|男人|面部|脸部|肖像|正面照|自拍|半身|全身|侧脸|背影|她在|他在|她穿|他穿|她坐|他坐|她站|他站|她的|他的|1girl|1boy|girl|boy|woman|man|person|character|portrait|selfie|face|full body|upper body)/i;
+    const mentionsCharacter = Boolean(
+      selectedCharacter?.name && description.toLocaleLowerCase().includes(selectedCharacter.name.toLocaleLowerCase()),
+    );
+    const requestsCharacter = mentionsCharacter || explicitCharacterPattern.test(description);
+    const positiveParts: string[] = [];
+    // 场景描述放在最前面，优先保留用户指定的主体、环境、光线和构图。
     if (description) positiveParts.push(description);
+    // 仅当描述明确要求出现角色/人物，或点名该角色时，才追加固定外貌。
+    // 从历史图片打开「修改提示词」时，完整提示词可能已包含外貌字段，避免重复。
+    if (appearancePrompt && requestsCharacter && !description.includes(appearancePrompt)) {
+      positiveParts.push(appearancePrompt);
+    }
+    if (activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
     const rawPrompt = positiveParts.join(", ");
     // NovelAI prompt encoding works best with English tags. Translate Chinese
     // descriptions before sending, preserving scene-first composition.
