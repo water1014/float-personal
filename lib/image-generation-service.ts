@@ -794,7 +794,7 @@ export async function generateImageFromConfiguredApi(params: {
     const naiProtocol = settings.novelai?.protocol === "openai-compatible" ? "openai-compatible" : "native";
     const data = settings.requestMode === "direct" && naiProtocol === "native"
       ? await generateNovelAiDirect({ apiKey: naiApiKey, baseUrl: naiBaseUrl, preset: generationPreset, prompt: fullPrompt, signal: params.signal })
-      : await generateNovelAiViaServer({ apiKey: naiApiKey, baseUrl: naiBaseUrl, protocol: naiProtocol, preset: activePreset, prompt: fullPrompt, signal: params.signal });
+      : await generateNovelAiViaServer({ apiKey: naiApiKey, baseUrl: naiBaseUrl, protocol: naiProtocol, preset: generationPreset, prompt: fullPrompt, signal: params.signal });
 
     throwIfAborted(params.signal);
     const mimeType = data.mimeType || "image/png";
