@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -130,6 +132,7 @@ class PushService : Service() {
         .build()
 
     private var socket: WebSocket? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var loopThread: Thread? = null
     private var stopped = false
     private var msgSeq = 2
@@ -148,6 +151,7 @@ class PushService : Service() {
         instance = this
         createChannels()
         startForeground(NOTIF_FG_ID, buildKeepAliveNotification("等待个人云配置…"))
+        registerNetworkCallback()
         loopThread = thread(name = "shell-push-loop") { connectionLoop() }
     }
 
@@ -159,10 +163,47 @@ class PushService : Service() {
         running = false
         if (instance === this) instance = null
         socket?.cancel()
+        networkCallback?.let { callback ->
+            runCatching {
+                (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(callback)
+            }
+        }
+        networkCallback = null
         super.onDestroy()
     }
 
     // ── 连接循环：拿配置 → 连 WS → 断线退避重连 ──
+    private fun registerNetworkCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (!realtimeConnected) {
+                    // A previous connection may still be waiting on a dead socket.
+                    socket?.cancel()
+                    loopThread?.interrupt()
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (realtimeConnected) {
+                    lastConfigError = "网络已断开，等待恢复…"
+                    realtimeConnected = false
+                    updateKeepAlive(lastConfigError)
+                    socket?.cancel()
+                }
+            }
+        }
+        runCatching {
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }.onFailure {
+            lastConfigError = "网络状态监听不可用，将使用自动重连"
+        }
+    }
+
+
     private fun connectionLoop() {
         var backoffSec = 5L
         while (!stopped) {
