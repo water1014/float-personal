@@ -1,7 +1,7 @@
 /**
  * Convert image prompts into NovelAI-friendly English tags.
- * English-only prompts pass through. Any prompt containing CJK is translated
- * with a strict retry so both positive and negative presets are handled safely.
+ * English-only prompts pass through. CJK prompts try the character API first,
+ * then the auxiliary translation API and global default as fallbacks.
  */
 import type { ApiConfig } from "./settings-types";
 import { simpleLLMCall } from "./api-helpers";
@@ -12,19 +12,33 @@ import {
   resolveAuxiliaryApiConfig,
 } from "./settings-storage";
 
-const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
 const cache = new Map<string, string>();
 const CACHE_LIMIT = 100;
 
-function resolvePromptTranslationApi(characterId?: string): ApiConfig | null {
+function resolvePromptTranslationApis(characterId?: string): ApiConfig[] {
+  const all = loadApiConfigs();
+  const candidates: ApiConfig[] = [];
   if (characterId) {
     const binding = resolveBinding(loadBindingConfig(), characterId);
     if (binding.apiConfigId) {
-      const bound = loadApiConfigs().find(config => config.id === binding.apiConfigId);
-      if (bound?.apiKey && bound.defaultModel) return bound;
+      const bound = all.find(config => config.id === binding.apiConfigId);
+      if (bound) candidates.push(bound);
     }
   }
-  return resolveAuxiliaryApiConfig("reasoningTranslateApiConfigId");
+  const auxiliary = resolveAuxiliaryApiConfig("reasoningTranslateApiConfigId");
+  if (auxiliary) candidates.push(auxiliary);
+  const bindingConfig = loadBindingConfig();
+  if (bindingConfig.globalDefaults.apiConfigId) {
+    const global = all.find(config => config.id === bindingConfig.globalDefaults.apiConfigId);
+    if (global) candidates.push(global);
+  }
+  const seen = new Set<string>();
+  return candidates.filter(config => {
+    if (!config.id || seen.has(config.id) || !config.apiKey?.trim() || !config.defaultModel?.trim()) return false;
+    seen.add(config.id);
+    return true;
+  });
 }
 
 function cleanTranslatedPrompt(value: string): string {
@@ -44,10 +58,10 @@ function cleanTranslatedPrompt(value: string): string {
 function buildTranslationInstruction(source: string, strictRetry: boolean): string {
   return [
     strictRetry
-      ? "CRITICAL: Your previous output was invalid. Translate every Chinese character and return a complete English-only prompt."
+      ? "CRITICAL: Your previous output was invalid. Translate every Chinese, Japanese, or Korean character and return a complete English-only prompt."
       : "Translate the following image prompt into a NovelAI-compatible English prompt.",
     "Return ONLY English visual tags and short phrases separated by commas. No explanations, headings, markdown, quotes, or surrounding text.",
-    "Translate all Chinese words, labels, and phrases. Preserve existing English tags and technical tokens where possible.",
+    "Translate all Chinese, Japanese, and Korean words, labels, and phrases. Preserve existing English tags and technical tokens where possible.",
     "Preserve every concrete detail: subjects, objects, location, lighting, direction, atmosphere, colors, spatial relationships, camera angle, framing, and subject placement.",
     "Do not invent characters, faces, people, actions, props, styles, or camera angles that are not stated.",
     "For an environment-only prompt, keep an environment-focused composition. Do not turn it into a portrait, close-up, or character illustration.",
@@ -68,14 +82,14 @@ export async function translateNovelAiPrompt(
   const source = text.trim();
   if (!source || !CJK_RE.test(source)) return source;
 
-  const cacheKey = source;
+  const kindLabel = options.promptKind === "negative" ? "负面提示词" : "正向提示词";
+  const cacheKey = `${options.promptKind || "positive"}:${source}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
 
-  const apiConfig = resolvePromptTranslationApi(options.characterId);
-  const kindLabel = options.promptKind === "negative" ? "负面提示词" : "正向提示词";
-  if (!apiConfig) {
-    throw new Error(`NAI ${kindLabel}包含中文，但没有可用的翻译 API。请配置角色绑定 API，或设置「辅助 API → 思维链翻译 API」/ 全局默认 API。`);
+  const apiConfigs = resolvePromptTranslationApis(options.characterId);
+  if (apiConfigs.length === 0) {
+    throw new Error(`NAI ${kindLabel}包含中日韩文字，但没有可用的翻译 API。请检查角色绑定 API、辅助翻译 API 和全局默认 API 的密钥及模型配置。`);
   }
 
   const controller = new AbortController();
@@ -85,34 +99,39 @@ export async function translateNovelAiPrompt(
   const timer = setTimeout(() => controller.abort(), 90_000);
 
   let lastError = "";
+  let attempts = 0;
   try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (controller.signal.aborted) break;
-      try {
-        const result = await simpleLLMCall(apiConfig, [
-          { role: "user", content: buildTranslationInstruction(source, attempt > 0) },
-        ], {
-          temperature: 0,
-          max_tokens: 1800,
-          signal: controller.signal,
-          label: attempt === 0 ? "NovelAI 提示词英文化" : "NovelAI 提示词英文化重试",
-        });
-        const translated = cleanTranslatedPrompt(result.content || "");
-        if (translated && !CJK_RE.test(translated)) {
-          if (cache.size >= CACHE_LIMIT) {
-            const oldest = cache.keys().next().value;
-            if (oldest !== undefined) cache.delete(oldest);
-          }
-          cache.set(cacheKey, translated);
-          return translated;
-        }
-        lastError = !translated
-          ? (result.error || "AI 返回了空提示词")
-          : "AI 返回内容仍含有中文";
-      } catch (error) {
-        lastError = error instanceof Error ? error.message : String(error);
+    for (const apiConfig of apiConfigs) {
+      for (let retry = 0; retry < 2; retry++) {
         if (controller.signal.aborted) break;
+        attempts += 1;
+        try {
+          const result = await simpleLLMCall(apiConfig, [
+            { role: "user", content: buildTranslationInstruction(source, retry > 0) },
+          ], {
+            temperature: 0,
+            max_tokens: 1800,
+            signal: controller.signal,
+            label: `NovelAI 提示词英文化（备用线路 ${apiConfigs.indexOf(apiConfig) + 1}，第 ${retry + 1} 次）`,
+          });
+          const translated = cleanTranslatedPrompt(result.content || "");
+          if (translated && !CJK_RE.test(translated)) {
+            if (cache.size >= CACHE_LIMIT) {
+              const oldest = cache.keys().next().value;
+              if (oldest !== undefined) cache.delete(oldest);
+            }
+            cache.set(cacheKey, translated);
+            return translated;
+          }
+          lastError = !translated
+            ? (result.error || "AI 返回了空提示词")
+            : "AI 返回内容仍含有中日韩文字";
+        } catch (error) {
+          lastError = error instanceof Error ? error.message : String(error);
+          if (controller.signal.aborted) break;
+        }
       }
+      if (controller.signal.aborted) break;
     }
   } finally {
     clearTimeout(timer);
@@ -123,5 +142,5 @@ export async function translateNovelAiPrompt(
   if (controller.signal.aborted) {
     throw new Error(`NAI ${kindLabel}英文化超时（90 秒），图片尚未发送给 NAI，请检查文本 API 后重试。`);
   }
-  throw new Error(`NAI ${kindLabel}英文化失败：${lastError || "翻译结果为空或仍含中文"}。已自动重试一次，原始提示词未发送给 NAI。`);
+  throw new Error(`NAI ${kindLabel}英文化失败：已尝试 ${attempts} 次（角色绑定、辅助翻译及全局备用线路）。最后错误：${lastError || "翻译结果为空或仍含中日韩文字"}。原始中文提示词未发送给 NAI。`);
 }
