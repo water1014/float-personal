@@ -7,6 +7,7 @@ import {
     isPersonalPushCloudActive,
     personalPushFetch,
     PERSONAL_PUSH_SW_SCOPE,
+    syncAndroidPersonalPushConfig,
 } from "./personal-push-cloud";
 
 export type OfflinePushState = "unsupported" | "off" | "on";
@@ -185,6 +186,30 @@ async function subscribeRegistration(
 
 /** 给个人 Supabase 建立独立 SW 订阅；主 PWA 订阅保留给现实桥/快捷指令，互不覆盖。 */
 export async function ensurePersonalPushSubscription(): Promise<{ ok: boolean; error?: string }> {
+    if (isShellEnvironment()) {
+        if (!isPersonalPushCloudActive()) return { ok: false, error: "请先连接并部署个人云离线推送。" };
+        try {
+            await syncAndroidPersonalPushConfig();
+            const bridge = window.AndroidShell;
+            for (let attempt = 0; attempt < 20; attempt += 1) {
+                const raw = bridge?.getPersonalPushStatus?.() || "";
+                const status = raw ? JSON.parse(raw) as { registered?: boolean; notificationPermission?: boolean; lastError?: string } : {};
+                if (status.registered) {
+                    if (status.notificationPermission === false) {
+                        return { ok: false, error: "Android 通知权限未开启，请在系统设置中允许 Float 通知。" };
+                    }
+                    markAccountPushSubscribed(true);
+                    return { ok: true };
+                }
+                await new Promise(resolve => window.setTimeout(resolve, 500));
+            }
+            const raw = bridge?.getPersonalPushStatus?.() || "";
+            const status = raw ? JSON.parse(raw) as { lastError?: string } : {};
+            return { ok: false, error: status.lastError || "Android 设备尚未完成个人云注册，请稍后重试。" };
+        } catch (error) {
+            return { ok: false, error: error instanceof Error ? error.message : "Android 原生推送配置失败。" };
+        }
+    }
     if (!isPersonalPushCloudActive()) return { ok: false, error: "个人离线推送尚未启用。" };
     const registration = await getPersonalPushRegistration(true);
     if (!registration) return { ok: false, error: "个人推送 Service Worker 注册失败。" };
@@ -210,6 +235,16 @@ export async function ensurePersonalPushSubscription(): Promise<{ ok: boolean; e
 }
 
 export async function getOfflinePushState(): Promise<OfflinePushState> {
+    if (isShellEnvironment()) {
+        try {
+            const raw = window.AndroidShell?.getPersonalPushStatus?.() || "";
+            if (!raw) return "off";
+            const status = JSON.parse(raw) as { configured?: boolean; registered?: boolean; notificationPermission?: boolean };
+            return status.configured && status.registered && status.notificationPermission !== false ? "on" : "off";
+        } catch {
+            return "off";
+        }
+    }
     if (!isPushSupported()) return "unsupported";
     if (isPersonalPushCloudActive()) {
         const personalRegistration = await getPersonalPushRegistration(false);
@@ -229,7 +264,7 @@ export async function getOfflinePushState(): Promise<OfflinePushState> {
 
 export async function enableOfflinePush(): Promise<{ ok: boolean; error?: string }> {
     if (isShellEnvironment()) {
-        return { ok: false, error: "App 版自带推送通道，无需在此开启；保持系统通知权限开启即可收到离线消息。" };
+        return ensurePersonalPushSubscription();
     }
     if (!isPushSupported()) {
         return { ok: false, error: "当前环境不支持系统推送。iOS 请先「添加到主屏幕」，再从主屏幕图标打开开启。" };
