@@ -1,4 +1,4 @@
-import { getFloatPushServerUrl } from "./android-device";
+import { getFloatPushServerUrl, isFloatAndroidShell } from "./android-device";
 import {
   isCloudBackupConfigured,
   loadCloudBackupConfig,
@@ -111,6 +111,40 @@ export async function personalPushFetch(
     headers,
     cache: "no-store",
   });
+}
+
+/**
+ * 将个人云公开 Realtime 参数同步给 Android 原生服务。
+ * service_role 只用于这次受控设备注册请求，不保存到 Android，也不用于 WebSocket。
+ */
+export async function syncAndroidPersonalPushConfig(): Promise<void> {
+  if (typeof window === "undefined" || !isFloatAndroidShell()) return;
+  const bridge = window.AndroidShell;
+  if (!bridge?.configurePersonalPush) return;
+  if (!isPersonalPushCloudActive()) {
+    bridge.clearPersonalPushConfig?.();
+    return;
+  }
+
+  const { backup, state } = requirePersonalPushConfig();
+  const response = await personalPushFetch("shell-config");
+  const data = await response.json().catch(() => ({})) as {
+    ok?: boolean;
+    supabaseUrl?: string;
+    anonKey?: string;
+    userId?: string;
+    error?: string;
+  };
+  if (!response.ok || !data.ok || !data.anonKey) {
+    throw new Error(data.error || `个人云推送配置获取失败（HTTP ${response.status}）`);
+  }
+  const accepted = bridge.configurePersonalPush(
+    data.supabaseUrl || state.url,
+    data.anonKey,
+    backup.key.trim(),
+    data.userId || "owner",
+  );
+  if (!accepted) throw new Error("Android 原生推送服务拒绝了个人云配置。");
 }
 
 /** 预约流量在个人云启用后直达用户 Supabase；未启用时保持原有站点通道。 */
