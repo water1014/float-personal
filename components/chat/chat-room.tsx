@@ -3628,7 +3628,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     sessionId: session.id,
                     fileName: message.mediaData?.fileName,
                     prompt: message.mediaData?.imageGenerationPrompt,
-                    caption: source === "character-sent" && message.content?.trim() && !/^\[(图片|文件)\]$/.test(message.content.trim()) ? message.content.trim() : undefined,
+                    caption: source === "character-sent" ? (String(message.mediaData?.label || message.content || "").trim() && !/^\[(图片|文件)\]$/.test(String(message.mediaData?.label || message.content || "").trim()) ? String(message.mediaData?.label || message.content || "").trim() : undefined) : undefined,
                     createdAt: message.createdAt ? new Date(message.createdAt).getTime() : undefined,
                 });
                 archivedIds.add(message.id);
