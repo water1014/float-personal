@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
         val SITE_URL: String = BuildConfig.SITE_URL
         const val VERSION = "1.1.0"
         const val EXTRA_OPEN_URL = "open_url"
+        const val EXTRA_SHOW_KEEPALIVE_GUIDE = "show_keepalive_guide"
         const val LOCAL_ORIGIN = "https://appassets.androidplatform.net"
         const val LOCAL_START_URL = "$LOCAL_ORIGIN/index.html"
     }
@@ -139,7 +140,7 @@ class MainActivity : AppCompatActivity() {
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) PushService.start(this)
+        PushService.start(this)
         showKeepAliveGuideIfNeeded()
     }
 
@@ -408,6 +409,10 @@ class MainActivity : AppCompatActivity() {
 
         webView.loadUrl(consumeOpenUrl(intent) ?: startUrl)
         ensurePushService()
+        if (intent?.getBooleanExtra(EXTRA_SHOW_KEEPALIVE_GUIDE, false) == true) {
+            intent.removeExtra(EXTRA_SHOW_KEEPALIVE_GUIDE)
+            webView.post { showKeepAliveGuideIfNeeded(force = true) }
+        }
     }
 
     private fun navigateBackInsideFloat() {
@@ -450,6 +455,10 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_SHOW_KEEPALIVE_GUIDE, false)) {
+            intent.removeExtra(EXTRA_SHOW_KEEPALIVE_GUIDE)
+            showKeepAliveGuideIfNeeded(force = true)
+        }
         val target = consumeOpenUrl(intent) ?: return
         webView.loadUrl(target)
     }
