@@ -248,15 +248,13 @@ class PushService : Service() {
                     .header("Accept", "application/json")
                     .post(body)
                     .build()
-                val responseText: String
-                val responseCode: Int
-                client.newCall(request).execute().use { response ->
-                    responseCode = response.code
-                    responseText = response.body?.string().orEmpty()
+                val responseText = client.newCall(request).execute().use { response ->
+                    val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        val detail = runCatching { JSONObject(responseText).optString("error") }.getOrDefault("")
-                        throw IllegalStateException("HTTP $responseCode" + if (detail.isNotBlank()) "（$detail）" else "")
+                        val detail = runCatching { JSONObject(text).optString("error") }.getOrDefault("")
+                        throw IllegalStateException("HTTP ${response.code}" + if (detail.isNotBlank()) "（$detail）" else "")
                     }
+                    text
                 }
                 val result = JSONObject(responseText)
                 if (!result.optBoolean("ok") || result.optString("userId") != userId) {
