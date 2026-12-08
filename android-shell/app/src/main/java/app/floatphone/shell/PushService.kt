@@ -354,6 +354,18 @@ class PushService : Service() {
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(contentIntent())
+            .addAction(
+                0,
+                "保活设置",
+                PendingIntent.getActivity(
+                    this,
+                    71,
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        .putExtra(MainActivity.EXTRA_SHOW_KEEPALIVE_GUIDE, true),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .build()
 
