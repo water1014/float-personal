@@ -1811,6 +1811,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       const stopWeixinCloudRealtimeSync = startWeixinCloudRealtimeSync();
       servicesStarted = true;
       cleanupWeixinCloudRealtimeSync = stopWeixinCloudRealtimeSync;
+      // 个人 Supabase Realtime：在本地存储完成水合后，把公开连接参数交给原生服务。
+      void import("@/lib/personal-push-cloud").then(m => m.syncAndroidPersonalPushConfig()).catch(err => {
+        console.warn("[PersonalPush] Android shell config sync failed:", err);
+      });
       // 离线推送回端合并：拉取服务端兜底生成的消息并落进聊天记录
       void import("@/lib/push-outbox-client").then(m => m.installServerOutboxConsumer()).catch(() => undefined);
       // 现实桥离线联动：规则/快照同步器（规则变更、切后台时刷新服务端快照）
