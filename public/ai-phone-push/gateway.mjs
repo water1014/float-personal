@@ -547,6 +547,23 @@ Deno.serve(async (request: Request) => {
     return json({ ok: true, deviceId, userId: OWNER_ID });
   }
 
+  if (action === "shell-unregister" && request.method === "POST") {
+    const body = await request.json().catch(() => ({})) as { deviceId?: unknown };
+    const deviceId = cleanText(body.deviceId, 36);
+    if (!/^[a-f0-9-]{36}$/i.test(deviceId)) {
+      return json({ ok: false, error: "invalid_device_id" }, 400);
+    }
+    await readJson(await rest(
+      `push_shell_devices?device_id=eq.${encodeURIComponent(deviceId)}&user_id=eq.${OWNER_ID}`,
+      { method: "DELETE" },
+    ));
+    await readJson(await rest(
+      `push_subscriptions?endpoint=eq.${encodeURIComponent(`shell:${deviceId}`)}&user_id=eq.${OWNER_ID}`,
+      { method: "DELETE" },
+    ));
+    return json({ ok: true, deviceId });
+  }
+
   // 向本项目 owner 的全部订阅推送「运行快捷指令」通知，点开即 run 入口。
   const deliverShortcutCommandRow = async (command: ShortcutCommandRow) => {
     if (command.notified_at) return { delivered: true, push: undefined as { sent: number; total: number; error?: string } | undefined };
